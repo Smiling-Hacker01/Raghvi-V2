@@ -57,7 +57,7 @@ class MemoryService:
         Raises:
             ValueError: If content is invalid
         """
-        from app.services.memory.encryption import get_encryption_service
+        from app.services.memory.encryption import EncryptionService
 
         # Analyze content for sensitivity
         engine = get_sensitivity_engine()
@@ -75,16 +75,16 @@ class MemoryService:
             f"rules_matched={len(detection.matched_rules)}"
         )
 
-        # Encrypt critical content if password provided
+        # Encrypt critical content with the server-derived per-user key, so it stays
+        # decryptable during normal JWT-authenticated access.
         stored_content = content
         is_encrypted = False
 
-        if detection.severity_level == "critical" and user_password is not None:
+        if detection.severity_level == "critical":
             try:
-                encryption_service = get_encryption_service()
-                stored_content = encryption_service.encrypt_to_storage(content, user_password)
+                stored_content = EncryptionService.encrypt_for_user(content, user_id)
                 is_encrypted = True
-                logger.info(f"Memory for user {user_id}: critical data auto-encrypted")
+                logger.info(f"Memory for user {user_id}: critical data encrypted")
             except Exception as e:
                 logger.error(f"Encryption failed, storing unencrypted: {e}")
                 is_encrypted = False
@@ -128,6 +128,20 @@ class MemoryService:
         )
 
         return memory, is_auto_approved, detection_result
+
+    @staticmethod
+    def readable_content(memory: Memory) -> str:
+        """Return the memory's plaintext, decrypting server-encrypted content."""
+        if not memory.is_encrypted:
+            return memory.content
+
+        from app.services.memory.encryption import EncryptionService
+
+        try:
+            return EncryptionService.decrypt_for_user(memory.content, str(memory.user_id))
+        except Exception as e:
+            logger.error(f"Failed to decrypt memory {memory.id}: {e}")
+            return ""
 
     @staticmethod
     async def _maybe_embed_memory(memory: Memory, plaintext: str, session: AsyncSession) -> None:

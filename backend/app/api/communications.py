@@ -17,8 +17,6 @@ from app.schemas.communication import (
     EmailItemResponse,
     ScheduleMeetingRequest,
     SeedCommunicationRequest,
-    SendRealEmailRequest,
-    SyncRealEmailRequest,
     WhatsAppItemResponse,
 )
 from app.services.communication_service import CommunicationService
@@ -311,51 +309,6 @@ async def seed_incoming_communication(
     return {"id": str(item.id), "status": "seeded"}
 
 
-@router.post("/emails/sync-real", status_code=status.HTTP_200_OK)
-async def sync_real_emails(
-    request: SyncRealEmailRequest,
-    current_user: CurrentUser,
-    session: DbSession,
-) -> dict[str, Any]:
-    """Sync real emails from real inbox over IMAP SSL."""
-    synced = await CommunicationService.sync_real_emails_via_imap(
-        user_id=str(current_user.id),
-        session=session,
-        imap_host=request.imap_host,
-        imap_port=request.imap_port,
-        email_user=request.email_user,
-        email_password=request.email_password,
-        limit=request.limit,
-    )
-    return {
-        "status": "success",
-        "synced_count": len(synced),
-        "message": f"Successfully synced {len(synced)} real emails from inbox.",
-    }
-
-
-@router.post("/emails/send-real", status_code=status.HTTP_200_OK)
-async def send_real_email(
-    request: SendRealEmailRequest,
-    current_user: CurrentUser,
-) -> dict[str, str]:
-    """Send real outgoing email over SMTP SSL."""
-    sent = CommunicationService.send_real_email_via_smtp(
-        recipient=request.recipient,
-        subject=request.subject,
-        body=request.body,
-        smtp_host=request.smtp_host,
-        smtp_port=request.smtp_port,
-        email_user=request.email_user,
-        email_password=request.email_password,
-    )
-    if not sent:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to send real email. Check SMTP settings and credentials.",
-        )
-    return {
-        "status": "sent",
-        "recipient": request.recipient,
-        "subject": request.subject,
-    }
+# NOTE: The /emails/sync-real and /emails/send-real endpoints were removed — they
+# accepted raw IMAP/SMTP credentials over the API. Email now flows only through the
+# connected-account (OAuth) path, which stores credentials encrypted server-side.
