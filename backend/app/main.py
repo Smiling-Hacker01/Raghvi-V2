@@ -61,7 +61,18 @@ async def lifespan(app: FastAPI):
     if db_ready:
         # Automatic creator profile seeding on startup across any environment
         await ensure_creator_seeded_on_startup()
+
+        from app.core.config import get_settings
+        from app.services.scheduler import start_scheduler
+
+        if get_settings().scheduler_enabled:
+            start_scheduler()
+
     yield
+
+    from app.services.scheduler import shutdown_scheduler
+
+    shutdown_scheduler()
 
 
 app = FastAPI(

@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
+    # Background scheduler
+    scheduler_enabled: bool = True
+    reminder_sweep_seconds: int = 60
+
     # Embeddings (semantic memory retrieval)
     embedding_provider: str = "gemini"
     embedding_model: str = "gemini-embedding-001"
