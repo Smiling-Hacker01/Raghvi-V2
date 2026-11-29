@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.subscription import SubscriptionPlan, UserSubscription
@@ -65,31 +66,24 @@ class SubscriptionService:
         if not plan:
             raise ValueError(f"Plan not found: {plan_id}")
 
-        # Check if user already has active subscription
+        # Check if user already has a subscription (user_id is unique)
         existing = await SubscriptionService.get_user_subscription(user_id, session)
         if existing:
-            # Upgrade existing subscription
-            existing.plan_id = plan_id
-            existing.renewed_at = datetime.now(UTC).replace(tzinfo=None)
-            existing.expires_at = provider_period_end or (
-                datetime.now(UTC) + timedelta(days=30)
-            ).replace(tzinfo=None)
-            existing.provider_name = provider_name or existing.provider_name
-            existing.provider_subscription_id = (
-                provider_subscription_id or existing.provider_subscription_id
+            SubscriptionService._apply_upgrade(
+                existing,
+                plan_id,
+                provider_name,
+                provider_subscription_id,
+                provider_customer_id,
+                provider_period_end,
             )
-            existing.provider_customer_id = provider_customer_id or existing.provider_customer_id
-            existing.updated_at = datetime.now(UTC).replace(tzinfo=None)
-
             await session.commit()
             logger.info(f"Subscription upgraded for user {user_id}: {plan_id}")
             return existing
 
-        # Create new subscription
         expires_at = provider_period_end or (datetime.now(UTC) + timedelta(days=30)).replace(
             tzinfo=None
         )
-
         subscription = UserSubscription(
             user_id=user_id,
             plan_id=plan_id,
@@ -99,13 +93,53 @@ class SubscriptionService:
             provider_subscription_id=provider_subscription_id,
             provider_customer_id=provider_customer_id,
         )
-
         session.add(subscription)
-        await session.commit()
+
+        try:
+            await session.commit()
+        except IntegrityError:
+            # A concurrent request created the subscription first — upgrade that one.
+            await session.rollback()
+            existing = await SubscriptionService.get_user_subscription(user_id, session)
+            SubscriptionService._apply_upgrade(
+                existing,
+                plan_id,
+                provider_name,
+                provider_subscription_id,
+                provider_customer_id,
+                provider_period_end,
+            )
+            await session.commit()
+            logger.info(f"Subscription create raced; upgraded existing for user {user_id}")
+            return existing
 
         logger.info(f"Subscription created for user {user_id}: {plan_id}")
-
         return subscription
+
+    @staticmethod
+    def _apply_upgrade(
+        subscription: UserSubscription,
+        plan_id: str,
+        provider_name: str | None,
+        provider_subscription_id: str | None,
+        provider_customer_id: str | None,
+        provider_period_end: datetime | None,
+    ) -> None:
+        """Apply plan/renewal fields to an existing subscription (in-place)."""
+        now = datetime.now(UTC).replace(tzinfo=None)
+        subscription.plan_id = plan_id
+        subscription.renewed_at = now
+        subscription.expires_at = provider_period_end or (
+            datetime.now(UTC) + timedelta(days=30)
+        ).replace(tzinfo=None)
+        subscription.provider_name = provider_name or subscription.provider_name
+        subscription.provider_subscription_id = (
+            provider_subscription_id or subscription.provider_subscription_id
+        )
+        subscription.provider_customer_id = (
+            provider_customer_id or subscription.provider_customer_id
+        )
+        subscription.updated_at = now
 
     @staticmethod
     async def renew_subscription(

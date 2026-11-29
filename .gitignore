@@ -33,3 +33,6 @@ Thumbs.db
 *.mp3
 *.ogg
 play_sample.html
+# FCM / push service-account credentials (never commit)
+backend/secrets/
+android/app/google-services.json
