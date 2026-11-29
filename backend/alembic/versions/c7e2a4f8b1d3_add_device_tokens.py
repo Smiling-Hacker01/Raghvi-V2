@@ -1,7 +1,7 @@
 """Add device_tokens table for push notification registration.
 
 Revision ID: c7e2a4f8b1d3
-Revises: e7f1a2b3c4d5
+Revises: f3a9c1b7d2e4
 Create Date: 2026-11-29 12:00:00
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = "c7e2a4f8b1d3"
-down_revision = "e7f1a2b3c4d5"
+down_revision = "f3a9c1b7d2e4"
 branch_labels = None
 depends_on = None
 

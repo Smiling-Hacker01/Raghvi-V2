@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     fcm_project_id: str = ""
     fcm_credentials_path: str = ""
 
+    # Embeddings (semantic memory retrieval)
+    embedding_provider: str = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+
     # AI Provider
     ai_provider: str = "openai"
     openai_api_key: str = ""

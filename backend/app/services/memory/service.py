@@ -106,6 +106,9 @@ class MemoryService:
 
         is_auto_approved = not detection.requires_approval
 
+        if is_auto_approved:
+            await MemoryService._maybe_embed_memory(memory, content, session)
+
         # Build detection result dict for API response
         detection_result = {
             "severity_level": detection.severity_level,
@@ -125,6 +128,26 @@ class MemoryService:
         )
 
         return memory, is_auto_approved, detection_result
+
+    @staticmethod
+    async def _maybe_embed_memory(memory: Memory, plaintext: str, session: AsyncSession) -> None:
+        """Attach a semantic vector so the memory is retrievable by meaning.
+
+        Best-effort: skipped for encrypted content and on non-PostgreSQL engines
+        (the pgvector column only exists on PostgreSQL). Failure never blocks the write.
+        """
+        if memory.is_encrypted:
+            return
+        if session.get_bind().dialect.name != "postgresql":
+            return
+        try:
+            from app.services.memory.embeddings import get_embedding_service
+
+            vector = await get_embedding_service().embed(plaintext)
+            if vector is not None:
+                memory.embedding = vector
+        except Exception as e:
+            logger.warning(f"Memory embedding skipped ({type(e).__name__}): {str(e)[:120]}")
 
     @staticmethod
     async def approve_memory(
@@ -171,6 +194,8 @@ class MemoryService:
 
         # Approve it
         memory.approved_at = get_utc_now()
+        if memory.embedding is None:
+            await MemoryService._maybe_embed_memory(memory, memory.content, session)
         await session.commit()
 
         logger.info(f"Memory {memory_id} approved by user {user_id}")
