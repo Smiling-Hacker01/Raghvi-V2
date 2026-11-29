@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
 
+    # Push notifications (Firebase Cloud Messaging)
+    fcm_project_id: str = ""
+    fcm_credentials_path: str = ""
+
     # Embeddings (semantic memory retrieval)
     embedding_provider: str = "gemini"
     embedding_model: str = "gemini-embedding-001"
