@@ -3,9 +3,18 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, Column, DateTime, Index, String, Text, Uuid
 
 from app.db.base import Base
+
+# Dimension of the Gemini `text-embedding-004` output vector. Kept in one place
+# because the DB column width and the EmbeddingService must agree.
+EMBEDDING_DIM = 768
+
+# Real pgvector on PostgreSQL; a plain-text fallback on SQLite so the test suite
+# (which builds its schema on in-memory SQLite) can still create the table.
+EmbeddingColumn = Vector(EMBEDDING_DIM).with_variant(Text(), "sqlite")
 
 
 def get_utc_now():
@@ -45,6 +54,11 @@ class Memory(Base):
     created_at = Column(DateTime, nullable=False, default=get_utc_now)
     updated_at = Column(DateTime, nullable=False, default=get_utc_now, onupdate=get_utc_now)
     deleted_at = Column(DateTime, nullable=True)
+
+    # Semantic search vector. NULL until the memory is embedded; retrieval falls
+    # back to keyword scoring for un-embedded rows. The ANN index lives in the
+    # Alembic migration (PostgreSQL only), not here, to keep SQLite create_all working.
+    embedding = Column(EmbeddingColumn, nullable=True)
 
     # Composite indexes for common queries
     __table_args__ = (

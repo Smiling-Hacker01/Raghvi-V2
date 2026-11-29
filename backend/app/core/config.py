@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
+    # Embeddings (semantic memory retrieval)
+    embedding_provider: str = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+
     # AI Provider
     ai_provider: str = "openai"
     openai_api_key: str = ""

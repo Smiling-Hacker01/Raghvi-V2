@@ -1,6 +1,8 @@
-"""Semantic memory retrieval using TF-IDF similarity.
+"""Memory retrieval for chat context.
 
-Retrieves relevant approved memories for chat context.
+Primary path is pgvector semantic search over all of a user's approved memories
+(no recency cap). It falls back to bounded TF-IDF keyword scoring when embeddings
+are unavailable — on SQLite, before backfill, or when no embedding provider is set.
 """
 
 import logging
@@ -8,9 +10,11 @@ import re
 from collections import Counter
 from math import log
 
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.memory import Memory
+from app.services.memory.embeddings import EmbeddingService, get_embedding_service
 from app.services.memory.service import MemoryService
 
 logger = logging.getLogger(__name__)
@@ -267,13 +271,57 @@ class TFIDFRetriever:
         return result
 
 
-def get_retriever(top_k: int = 9) -> TFIDFRetriever:
-    """Get a memory retriever instance.
+class VectorRetriever:
+    """pgvector semantic retrieval with a TF-IDF fallback.
 
-    Args:
-        top_k: Number of memories to retrieve
-
-    Returns:
-        TFIDFRetriever instance
+    Unlike the keyword path, this searches every approved memory via an ANN index,
+    so relevant older memories are no longer dropped by a recency cap.
     """
-    return TFIDFRetriever(top_k=top_k)
+
+    def __init__(self, top_k: int = 9, embedder: EmbeddingService | None = None):
+        self.top_k = top_k
+        self.embedder = embedder or get_embedding_service()
+
+    async def retrieve(
+        self,
+        user_id: str,
+        query: str,
+        session: AsyncSession,
+    ) -> list[Memory]:
+        if session.get_bind().dialect.name == "postgresql" and self.embedder.available:
+            query_vector = await self.embedder.embed(query)
+            if query_vector is not None:
+                results = await self._vector_search(user_id, query_vector, session)
+                if results:
+                    return results
+
+        # No embeddings available for this query/environment — degrade to keywords.
+        return await TFIDFRetriever(top_k=self.top_k).retrieve(user_id, query, session)
+
+    async def _vector_search(
+        self,
+        user_id: str,
+        query_vector: list[float],
+        session: AsyncSession,
+    ) -> list[Memory]:
+        stmt = (
+            select(Memory)
+            .where(
+                and_(
+                    Memory.user_id == user_id,
+                    Memory.approved_at.is_not(None),
+                    Memory.deleted_at.is_(None),
+                    Memory.embedding.is_not(None),
+                )
+            )
+            .order_by(Memory.embedding.cosine_distance(query_vector))
+            .limit(self.top_k)
+        )
+        results = (await session.scalars(stmt)).all()
+        logger.info(f"Vector retrieval returned {len(results)} memories for user {user_id}")
+        return list(results)
+
+
+def get_retriever(top_k: int = 9) -> VectorRetriever:
+    """Get the default memory retriever (pgvector with keyword fallback)."""
+    return VectorRetriever(top_k=top_k)
