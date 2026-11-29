@@ -24,6 +24,21 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
+    # Security — CORS, rate limiting, headers
+    # Comma-separated allowed browser origins; empty means no cross-origin access.
+    cors_allow_origins: str = ""
+    rate_limit_enabled: bool = True
+    rate_limit_default: str = "200/minute"
+    security_headers_enabled: bool = True
+
+    # Background scheduler
+    scheduler_enabled: bool = True
+    reminder_sweep_seconds: int = 60
+
+    # Push notifications (Firebase Cloud Messaging)
+    fcm_project_id: str = ""
+    fcm_credentials_path: str = ""
+
     # Embeddings (semantic memory retrieval)
     embedding_provider: str = "gemini"
     embedding_model: str = "gemini-embedding-001"

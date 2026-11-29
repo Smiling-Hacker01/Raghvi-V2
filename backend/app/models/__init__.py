@@ -10,6 +10,7 @@ from app.models.communication import CommunicationItem
 from app.models.connected_account import ConnectedAccount
 from app.models.conversation import Conversation
 from app.models.creator import CreatorProfile
+from app.models.device_token import DeviceToken
 from app.models.meeting_note import MeetingNote
 from app.models.memory import Memory
 from app.models.message import Message
@@ -27,6 +28,7 @@ __all__ = [
     "ConnectedAccount",
     "Conversation",
     "CreatorProfile",
+    "DeviceToken",
     "MeetingNote",
     "Memory",
     "Message",
