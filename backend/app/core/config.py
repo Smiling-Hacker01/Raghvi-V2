@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
 
+    # Embeddings (semantic memory retrieval)
+    embedding_provider: str = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+
     # AI Provider
     ai_provider: str = "openai"
     openai_api_key: str = ""

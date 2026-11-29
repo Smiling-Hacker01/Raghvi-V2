@@ -41,7 +41,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: raghvi
           POSTGRES_PASSWORD: raghvi_ci_password
