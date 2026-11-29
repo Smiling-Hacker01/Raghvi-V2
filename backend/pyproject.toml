@@ -10,6 +10,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",
+    "apscheduler>=3.10",
     "pgvector>=0.3.6",
     "pydantic-settings>=2.6",
     "PyJWT>=2.8.0",

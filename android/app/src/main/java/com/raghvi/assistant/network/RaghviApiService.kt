@@ -37,6 +37,9 @@ data class RefreshRequest(val refresh_token: String)
 data class LogoutRequest(val refresh_token: String)
 
 @Serializable
+data class DeviceRegisterRequest(val token: String, val platform: String = "android")
+
+@Serializable
 data class AuthTokens(
     val access_token: String,
     val refresh_token: String,
@@ -284,6 +287,13 @@ interface RaghviApiService {
 
     @GET("/auth/me")
     suspend fun getMe(): UserProfile
+
+    // Push device registration
+    @POST("/devices/register")
+    suspend fun registerDevice(@Body request: DeviceRegisterRequest)
+
+    @DELETE("/devices/{token}")
+    suspend fun unregisterDevice(@Path("token") token: String)
 
     // M2 — Chat
     @POST("/chat/send")
