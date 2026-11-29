@@ -78,23 +78,6 @@ class SeedCommunicationRequest(BaseModel):
     account_label: str | None = None
 
 
-class SyncRealEmailRequest(BaseModel):
-    """Payload to trigger real IMAP sync with custom or env credentials."""
-
-    imap_host: str | None = None
-    imap_port: int | None = None
-    email_user: str | None = None
-    email_password: str | None = None
-    limit: int = Field(default=10, ge=1, le=50)
-
-
-class SendRealEmailRequest(BaseModel):
-    """Payload to send real email through SMTP."""
-
-    recipient: str
-    subject: str
-    body: str
-    smtp_host: str | None = None
-    smtp_port: int | None = None
-    email_user: str | None = None
-    email_password: str | None = None
+# SyncRealEmailRequest and SendRealEmailRequest were removed with their endpoints:
+# they carried raw IMAP/SMTP credentials over the API. Email now uses OAuth-backed
+# connected accounts only.

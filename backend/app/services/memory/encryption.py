@@ -17,7 +17,10 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +267,42 @@ class EncryptionService:
         logger.debug("Decrypted data from storage")
 
         return plaintext
+
+    @classmethod
+    def _derive_user_key(cls, user_id: str) -> bytes:
+        """Derive a 256-bit key bound to the user, from the server secret.
+
+        Unlike the password-based key, this needs only the user's ID, so encrypted
+        memories stay decryptable during normal (JWT-only) operation.
+        """
+        master = get_settings().jwt_secret_key.encode("utf-8")
+        hkdf = HKDF(
+            algorithm=hashes.SHA256(),
+            length=cls.KEY_SIZE,
+            salt=user_id.encode("utf-8"),
+            info=b"raghvi-memory-encryption-v1",
+        )
+        return hkdf.derive(master)
+
+    @classmethod
+    def encrypt_for_user(cls, plaintext: str, user_id: str) -> str:
+        """Encrypt with the server-derived per-user key. Format: base64(nonce + ct+tag)."""
+        if not plaintext:
+            raise ValueError("Plaintext cannot be empty")
+        key = cls._derive_user_key(user_id)
+        nonce = os.urandom(cls.NONCE_SIZE)
+        ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
+        return b64encode(nonce + ciphertext).decode("ascii")
+
+    @classmethod
+    def decrypt_for_user(cls, encoded: str, user_id: str) -> str:
+        """Decrypt data produced by encrypt_for_user."""
+        raw = b64decode(encoded)
+        if len(raw) < cls.NONCE_SIZE + 16:
+            raise ValueError("Encrypted data too short")
+        key = cls._derive_user_key(user_id)
+        nonce, ciphertext = raw[: cls.NONCE_SIZE], raw[cls.NONCE_SIZE :]
+        return AESGCM(key).decrypt(nonce, ciphertext, None).decode("utf-8")
 
 
 # Singleton service instance

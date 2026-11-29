@@ -16,6 +16,7 @@ from app.services.ai.client import get_ai_client
 from app.services.ai.prompt import build_system_prompt, get_error_response
 from app.services.memory.extractor import MemoryExtractor
 from app.services.memory.retrieval import get_retriever
+from app.services.memory.service import MemoryService
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,13 @@ class ChatService:
             query=user_message_content,
             session=session,
         )
+
+        # Decrypt any encrypted memories for prompt context, detaching them so the
+        # plaintext is never written back to the database.
+        for _memory in relevant_memories:
+            if _memory.is_encrypted:
+                _memory.content = MemoryService.readable_content(_memory)
+                session.expunge(_memory)
 
         active_tasks = await TaskService.get_active_tasks(
             user_id=str(user_id),
