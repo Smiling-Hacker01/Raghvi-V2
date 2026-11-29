@@ -61,7 +61,7 @@ async def create_memory(
         return MemoryDetectionResponse(
             memory=MemoryResponse(
                 id=str(memory.id),
-                content=memory.content,
+                content=MemoryService.readable_content(memory),
                 is_sensitive=memory.is_sensitive,
                 is_approved=memory.is_approved,
                 created_at=memory.created_at.isoformat(),
@@ -120,7 +120,7 @@ async def list_approved_memories(
             memories=[
                 MemoryResponse(
                     id=str(m.id),
-                    content=m.content,
+                    content=MemoryService.readable_content(m),
                     is_sensitive=m.is_sensitive,
                     is_approved=m.is_approved,
                     created_at=m.created_at.isoformat(),
@@ -167,7 +167,7 @@ async def list_pending_memories(
             memories=[
                 MemoryResponse(
                     id=str(m.id),
-                    content=m.content,
+                    content=MemoryService.readable_content(m),
                     is_sensitive=m.is_sensitive,
                     is_approved=False,  # All pending are unapproved
                     created_at=m.created_at.isoformat(),
@@ -216,7 +216,7 @@ async def approve_or_reject_memory(
 
             return MemoryResponse(
                 id=str(memory.id),
-                content=memory.content,
+                content=MemoryService.readable_content(memory),
                 is_sensitive=memory.is_sensitive,
                 is_approved=memory.is_approved,
                 created_at=memory.created_at.isoformat(),
