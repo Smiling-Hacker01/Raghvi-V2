@@ -20,6 +20,15 @@ def event_loop():
     loop.close()
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _disable_rate_limiter():
+    """Rate limiting is verified in its own test; disable it everywhere else."""
+    from app.main import app
+
+    app.state.limiter.enabled = False
+    yield
+
+
 @pytest.fixture
 async def test_db_engine():
     """Create test database engine."""

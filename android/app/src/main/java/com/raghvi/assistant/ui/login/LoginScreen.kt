@@ -29,7 +29,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.raghvi.assistant.notifications.DeviceRegistrar
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.LoginRequest
 import kotlinx.coroutines.launch
@@ -45,6 +47,7 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     fun submitLogin() {
         if (username.isBlank() || password.isBlank() || isLoading) return
@@ -56,6 +59,7 @@ fun LoginScreen(
                     LoginRequest(username = username.trim(), password = password)
                 )
                 ApiClient.tokens().saveTokens(tokens.access_token, tokens.refresh_token)
+                DeviceRegistrar.registerCurrentToken(context)
                 onLoginSuccess()
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Login failed"
