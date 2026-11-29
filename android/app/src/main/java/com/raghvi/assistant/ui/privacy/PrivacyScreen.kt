@@ -66,6 +66,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 fun PrivacyScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateToTab: ((String) -> Unit)? = null,
+    onNavigateToIntegrations: () -> Unit = {},
     onAccountDeleted: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
@@ -374,114 +375,19 @@ fun PrivacyScreen(
                 }
             }
 
-            // Connected Accounts & Communications Integration Card
+            // Connected Accounts & Communications — managed on a dedicated screen
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Connected Accounts & Communications", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Integrate Gmail, Google Calendar / Meet, and WhatsApp so Raghvi can schedule meetings and draft context-aware messages.",
+                        "Connect Gmail and WhatsApp, sync your inbox, and manage linked accounts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    // Google OAuth 1-Click
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Google Workspace (Gmail & Meet)", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Link your Google account for meeting scheduling and email sync.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    try {
-                                        val authResp = ApiClient.authApi.getGoogleOAuthAuthorizeUrl()
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authResp.authorization_url)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        statusMessage = "Failed to launch Google auth: ${e.message}"
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Connect")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // WhatsApp Integration Status & Permission
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("WhatsApp Message Sync", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Sync incoming notifications so Raghvi can suggest contextual replies.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                try {
-                                    val intent = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    statusMessage = "Could not open notification settings: ${e.message}"
-                                }
-                            }
-                        ) {
-                            Text("Permissions")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Sync Emails
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Email Inbox Sync", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Fetch latest email messages from connected inboxes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    try {
-                                        val syncResults = ApiClient.authApi.syncAllConnectedAccounts()
-                                        val totalSynced = syncResults.sumOf { it.new_messages_count }
-                                        statusMessage = "Email sync complete! $totalSynced new emails fetched."
-                                    } catch (e: Exception) {
-                                        statusMessage = "Email sync error: ${e.message}"
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Sync Now")
-                        }
+                    Button(onClick = onNavigateToIntegrations) {
+                        Text("Manage Integrations")
                     }
                 }
             }
