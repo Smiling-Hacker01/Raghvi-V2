@@ -12,6 +12,7 @@ from app.api.chat import router as chat_router
 from app.api.communications import router as communications_router
 from app.api.connected_accounts import router as connected_accounts_router
 from app.api.creator import router as creator_router
+from app.api.devices import router as devices_router
 from app.api.health import router as health_router
 from app.api.meetings import router as meetings_router
 from app.api.memories import router as memories_router
@@ -102,6 +103,7 @@ app.include_router(memories_router)
 app.include_router(health_router)
 app.include_router(ready_router)
 app.include_router(creator_router)
+app.include_router(devices_router)
 app.include_router(meetings_router)
 app.include_router(tasks_router)
 app.include_router(users_router)

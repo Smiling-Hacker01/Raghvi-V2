@@ -1,27 +1,25 @@
-"""Delivery seam for outbound user notifications.
-
-The scheduler calls this when a reminder comes due. Real device delivery
-(push / FCM) arrives in P0-2; for now delivery is recorded so the scheduler
-pipeline is complete and testable end to end.
-"""
+"""Delivery of outbound user notifications via push."""
 
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.reminder import Reminder
+from app.services.push import PushMessage, PushService
 
 logger = logging.getLogger(__name__)
 
 
 class NotificationService:
-    """Sends due reminders to the user. Delivery backend is pluggable."""
+    """Sends due reminders to the user's registered devices."""
 
     @staticmethod
     async def deliver_reminder(reminder: Reminder, session: AsyncSession) -> bool:
-        """Deliver one due reminder. Returns True when accepted for delivery."""
-        logger.info(
-            f"Reminder due for user {reminder.user_id}: "
-            f"task={reminder.task_id} type={reminder.reminder_type}"
+        """Push one due reminder. Returns True when at least one device accepted it."""
+        message = PushMessage(
+            title="Task reminder",
+            body="You have a task due.",
+            data={"type": "reminder", "task_id": str(reminder.task_id)},
         )
-        return True
+        delivered = await PushService.send_to_user(reminder.user_id, message, session)
+        return delivered > 0

@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
 
+    # Push notifications (Firebase Cloud Messaging)
+    fcm_project_id: str = ""
+    fcm_credentials_path: str = ""
+
     # AI Provider
     ai_provider: str = "openai"
     openai_api_key: str = ""

@@ -6,6 +6,7 @@ from app.models.reminder import Reminder
 from app.models.subscription import UserSubscription
 from app.models.task import Task, TaskStatus
 from app.services.scheduler import (
+    BRIEFING_JOB_ID,
     REMINDER_JOB_ID,
     SUBSCRIPTION_JOB_ID,
     run_due_reminders,
@@ -112,6 +113,7 @@ async def test_scheduler_start_registers_jobs_and_is_idempotent():
         assert scheduler.running
         assert scheduler.get_job(REMINDER_JOB_ID) is not None
         assert scheduler.get_job(SUBSCRIPTION_JOB_ID) is not None
+        assert scheduler.get_job(BRIEFING_JOB_ID) is not None
         assert start_scheduler() is scheduler
     finally:
         shutdown_scheduler()
