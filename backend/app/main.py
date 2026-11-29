@@ -4,6 +4,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
 
 from app.api.actions import router as actions_router
 from app.api.auth import router as auth_router
@@ -21,6 +25,8 @@ from app.api.tasks import router as tasks_router
 from app.api.users import router as users_router
 from app.api.voices import router as voices_router
 from app.api.webhooks import router as webhooks_router
+from app.core.config import get_settings
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.services.creator_seed import ensure_creator_seeded_on_startup
 
 logger = logging.getLogger(__name__)
@@ -71,11 +77,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configure CORS
+_settings = get_settings()
+
+# Per-IP rate limiting (brute-force / abuse protection).
+limiter = Limiter(
+    key_func=get_remote_address,
+    default_limits=[_settings.rate_limit_default],
+    enabled=_settings.rate_limit_enabled,
+)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+
+if _settings.security_headers_enabled:
+    app.add_middleware(SecurityHeadersMiddleware)
+
+# CORS — explicit allowlist from config (no wildcard with credentials).
+_cors_origins = [o.strip() for o in _settings.cors_allow_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your frontend URL
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=bool(_cors_origins),
     allow_methods=["*"],
     allow_headers=["*"],
 )
