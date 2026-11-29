@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.models.conversation import Conversation
-from app.models.subscription import SubscriptionPlan, UserSubscription
+from app.models.subscription import UserSubscription
 
 pytestmark = pytest.mark.integration
 
