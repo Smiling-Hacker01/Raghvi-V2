@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     rate_limit_default: str = "200/minute"
     security_headers_enabled: bool = True
 
+    # Observability
+    log_json: bool = True
+    sentry_dsn: str = ""
+
     # Background scheduler
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
