@@ -1,0 +1,68 @@
+# Render Blueprint for the Raghvi backend.
+# In Render: New > Blueprint > connect this repo. Render reads this file,
+# provisions the managed PostgreSQL, builds the Docker image, runs migrations
+# (preDeployCommand), and deploys. Set the `sync: false` secrets in the dashboard.
+databases:
+  - name: raghvi-postgres
+    databaseName: raghvi
+    user: raghvi
+    plan: free # upgrade to `basic`/`standard` for production (free expires after 90 days)
+
+services:
+  - type: web
+    name: raghvi-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free # free web instances spin down when idle; use `starter`+ for production
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: true
+    # Run migrations once per deploy, before the new version serves traffic.
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: raghvi-postgres
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "15"
+      - key: REFRESH_TOKEN_EXPIRE_DAYS
+        value: "30"
+      - key: LOG_JSON
+        value: "true"
+      - key: AI_PROVIDER
+        value: gemini
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-001
+      # --- Secrets: set these in the Render dashboard (never committed) ---
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: STRIPE_API_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_CREDENTIALS_PATH
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
