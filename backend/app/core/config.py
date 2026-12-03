@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_default: str = "200/minute"
     security_headers_enabled: bool = True
+    # Reject request bodies larger than this (abuse protection). Covers the
+    # largest legitimate upload (voice/meeting audio) with headroom.
+    max_request_body_bytes: int = 50 * 1024 * 1024
 
     # Background scheduler
     scheduler_enabled: bool = True
