@@ -36,19 +36,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan events for FastAPI app."""
-    # Ensure all DB tables exist on startup
-    import app.models  # noqa: F401
-    from app.db.base import Base
+    # Verify DB connectivity. The schema is owned by Alembic migrations
+    # (run at deploy time), not created here.
+    from sqlalchemy import text
+
     from app.db.session import engine
 
     retries = 3
     db_ready = False
     while retries > 0:
         try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
             db_ready = True
-            logger.info("Database schema initialized on startup.")
+            logger.info("Database connection verified on startup.")
             break
         except Exception as e:
             retries -= 1
@@ -61,7 +62,6 @@ async def lifespan(app: FastAPI):
             else:
                 logger.warning(
                     f"Database not available on startup ({e}). "
-                    "Startup proceeding without schema sync. "
                     "Liveness (/health) active; readiness (/ready) will report status."
                 )
 
