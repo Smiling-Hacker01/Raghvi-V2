@@ -418,19 +418,14 @@ class ChatService:
         from app.services.task_extractor import TaskExtractor
 
         if not skip_background_extraction:
-            # In production: background task (non-blocking)
-            asyncio.create_task(
-                ChatService._extract_memories_background(
-                    user_id=user_id,
-                    message=user_message_content,
-                )
-            )
-            asyncio.create_task(
-                ChatService._extract_tasks_background(
-                    user_id=user_id,
-                    message=user_message_content,
-                )
-            )
+            # Enqueue durable jobs — processed by the scheduler worker with retries,
+            # so extraction survives restarts instead of being lost fire-and-forget.
+            from app.services.background_jobs import JobQueue
+
+            payload = {"user_id": str(user_id), "message": user_message_content}
+            await JobQueue.enqueue(session, "extract_memories", payload)
+            await JobQueue.enqueue(session, "extract_tasks", payload)
+            await session.commit()
         else:
             # In tests: synchronous extraction
             try:
@@ -476,54 +471,3 @@ class ChatService:
             "citations": citations_data,
         }
 
-    @staticmethod
-    async def _extract_memories_background(user_id: str, message: str) -> None:
-        """Extract memories in background (non-blocking).
-
-        This runs asynchronously after the response is sent to user.
-
-        Args:
-            user_id: User's UUID
-            message: User message content
-        """
-        try:
-            # Create new session for background task
-            from app.db.session import async_session_maker
-
-            async with async_session_maker() as session:
-                await MemoryExtractor.extract_and_save_memories(
-                    user_id=user_id,
-                    message=message,
-                    session=session,
-                )
-                await session.commit()
-        except Exception as e:
-            logger.warning(f"Background memory extraction failed for user {user_id}: {e}")
-
-    @staticmethod
-    async def _extract_tasks_background(user_id: str, message: str) -> None:
-        """Extract tasks in background (non-blocking).
-
-        This runs asynchronously after the response is sent to user.
-
-        Args:
-            user_id: User's UUID
-            message: User message content
-        """
-        try:
-            from app.db.session import async_session_maker
-            from app.services.task_extractor import TaskExtractor
-
-            async with async_session_maker() as session:
-                extracted = await TaskExtractor.extract_tasks(
-                    user_message=message,
-                    session=session,
-                )
-                if extracted:
-                    await TaskExtractor.create_tasks_from_extraction(
-                        user_id=str(user_id),
-                        extracted_tasks=extracted,
-                        session=session,
-                    )
-        except Exception as e:
-            logger.warning(f"Background task extraction failed for user {user_id}: {e}")
