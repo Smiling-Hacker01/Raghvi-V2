@@ -28,6 +28,7 @@ from app.api.voices import router as voices_router
 from app.api.webhooks import router as webhooks_router
 from app.core.config import get_settings
 from app.core.observability import init_sentry, setup_logging
+from app.middleware.body_size_limit import BodySizeLimitMiddleware
 from app.middleware.observability import RequestContextMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.services.creator_seed import ensure_creator_seeded_on_startup
@@ -105,6 +106,9 @@ limiter = Limiter(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+# Reject oversized request bodies before any routing/parsing.
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=_settings.max_request_body_bytes)
 
 if _settings.security_headers_enabled:
     app.add_middleware(SecurityHeadersMiddleware)
