@@ -61,8 +61,9 @@ Render free web services sleep after ~15 min idle. Two options, both $0:
 ## How deploys work
 
 - On every push to the deploy branch, Render rebuilds the image.
-- **`preDeployCommand: alembic upgrade head`** runs migrations once, before the new
-  version receives traffic (so schema changes land safely, with no per-instance races).
+- **Migrations** run from `backend/entrypoint.sh` (`alembic upgrade head`) on container
+  startup, before uvicorn serves traffic. (Render's `preDeployCommand` is paid-tier
+  only, so the free plan relies on the entrypoint.)
 - Health is polled at **`/health`**; `/ready` additionally checks the database.
 - Logs are structured JSON (set `LOG_JSON=false` for plain logs). Metrics are at `/metrics`.
 
