@@ -470,4 +470,3 @@ class ChatService:
             "tokens_used": tokens_used,
             "citations": citations_data,
         }
-
