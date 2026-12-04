@@ -157,3 +157,29 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  security-scan:
+    name: Dependency & SAST Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+
+      - name: Install Python
+        working-directory: backend
+        run: uv python install 3.13
+
+      - name: Bandit (static security analysis)
+        working-directory: backend
+        run: uvx bandit -r app -ll -ii -q
+
+      - name: pip-audit (dependency vulnerabilities)
+        working-directory: backend
+        run: |
+          uv export --format requirements-txt --no-dev --no-emit-project > requirements.txt
+          uvx pip-audit -r requirements.txt
