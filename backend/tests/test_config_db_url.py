@@ -42,3 +42,28 @@ def test_url_without_sslmode_keeps_query_untouched():
     assert _url("postgresql://u:p@h/db?connect_timeout=5") == (
         "postgresql+asyncpg://u:p@h/db?connect_timeout=5"
     )
+
+
+def test_channel_binding_is_dropped():
+    # asyncpg does not accept libpq's `channel_binding`; it must be removed.
+    assert _url("postgresql://u:p@h/db?channel_binding=require") == (
+        "postgresql+asyncpg://u:p@h/db"
+    )
+
+
+def test_full_neon_pooled_string_is_normalized():
+    # The exact shape Neon hands out: sslmode -> ssl, channel_binding dropped.
+    raw = (
+        "postgresql://neondb_owner:pw@ep-x-pooler.c-8.us-east-2.aws.neon.tech"
+        "/neondb?sslmode=require&channel_binding=require"
+    )
+    assert _url(raw) == (
+        "postgresql+asyncpg://neondb_owner:pw@ep-x-pooler.c-8.us-east-2.aws.neon.tech"
+        "/neondb?ssl=require"
+    )
+
+
+def test_other_libpq_only_params_are_dropped():
+    assert _url("postgres://u:p@h/db?gssencmode=disable&sslrootcert=/x&options=-c") == (
+        "postgresql+asyncpg://u:p@h/db"
+    )
