@@ -4,6 +4,21 @@ from typing import Any
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# libpq/psycopg-only query params that asyncpg.connect() does not accept and
+# would raise on. Managed hosts (Neon, Supabase, …) append these to their
+# copy-paste connection strings, so we strip them rather than fail at connect.
+_LIBPQ_ONLY_PARAMS = frozenset(
+    {
+        "channel_binding",
+        "gssencmode",
+        "sslcert",
+        "sslkey",
+        "sslrootcert",
+        "sslcrl",
+        "options",
+    }
+)
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and .env file."""
@@ -24,10 +39,11 @@ class Settings(BaseSettings):
         """Normalize managed-host Postgres URLs for asyncpg.
 
         Managed hosts emit a bare ``postgres(ql)://`` URL that the app and
-        Alembic must run on the asyncpg driver, so coerce the scheme. Hosts
-        like Neon also append ``?sslmode=require``; asyncpg does not accept
-        ``sslmode`` (that is a libpq/psycopg name) and would raise on connect,
-        so rename it to asyncpg's ``ssl`` parameter, which takes the same mode.
+        Alembic must run on the asyncpg driver, so coerce the scheme. Their
+        copy-paste strings (e.g. Neon) also carry libpq-only query params such
+        as ``sslmode`` and ``channel_binding``; asyncpg does not understand
+        those names and would raise on connect, so translate ``sslmode`` to
+        asyncpg's ``ssl`` and drop the rest. TLS is preserved either way.
         """
         if not value.startswith(("postgresql://", "postgres://", "postgresql+")):
             return value
@@ -36,22 +52,31 @@ class Settings(BaseSettings):
         elif value.startswith("postgres://"):
             value = value.replace("postgres://", "postgresql+asyncpg://", 1)
         if "+asyncpg" in value.split("://", 1)[0]:
-            value = cls._sslmode_to_ssl(value)
+            value = cls._normalize_query_for_asyncpg(value)
         return value
 
-    @staticmethod
-    def _sslmode_to_ssl(url: str) -> str:
-        """Rewrite a ``sslmode`` query parameter to asyncpg's ``ssl``."""
+    @classmethod
+    def _normalize_query_for_asyncpg(cls, url: str) -> str:
+        """Make a URL's query string safe for asyncpg.
+
+        Renames ``sslmode`` to ``ssl`` (asyncpg's name for the same modes) and
+        removes libpq-only params asyncpg rejects. Other params are preserved.
+        """
         from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
         parts = urlsplit(url)
-        if "sslmode" not in parts.query:
+        if not parts.query:
             return url
-        pairs = [
-            ("ssl" if key == "sslmode" else key, val)
-            for key, val in parse_qsl(parts.query, keep_blank_values=True)
-            if key != "ssl"  # drop any pre-existing ssl so sslmode wins
-        ]
+        has_sslmode = "sslmode" in parts.query
+        pairs = []
+        for key, val in parse_qsl(parts.query, keep_blank_values=True):
+            if key in _LIBPQ_ONLY_PARAMS:
+                continue  # unsupported by asyncpg — drop
+            if key == "sslmode":
+                key = "ssl"
+            elif key == "ssl" and has_sslmode:
+                continue  # sslmode wins over any pre-existing ssl
+            pairs.append((key, val))
         return urlunsplit(parts._replace(query=urlencode(pairs)))
 
     # JWT / Authentication
