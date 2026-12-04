@@ -78,7 +78,8 @@ class EmbeddingService:
         """
         vector = [0.0] * EMBEDDING_DIM
         for token in text.lower().split():
-            digest = hashlib.md5(token.encode("utf-8")).hexdigest()
+            # Not security-sensitive: a stable token->bucket hash for the fake embedder.
+            digest = hashlib.md5(token.encode("utf-8"), usedforsecurity=False).hexdigest()
             vector[int(digest, 16) % EMBEDDING_DIM] += 1.0
 
         norm = math.sqrt(sum(v * v for v in vector))
