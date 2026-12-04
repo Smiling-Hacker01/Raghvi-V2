@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
     email_sync_seconds: int = 600
+    background_job_sweep_seconds: int = 30
 
     # Push notifications (Firebase Cloud Messaging)
     fcm_project_id: str = ""
