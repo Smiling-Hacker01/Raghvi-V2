@@ -66,11 +66,19 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_default: str = "200/minute"
     security_headers_enabled: bool = True
+    # Reject request bodies larger than this (abuse protection). Covers the
+    # largest legitimate upload (voice/meeting audio) with headroom.
+    max_request_body_bytes: int = 50 * 1024 * 1024
+
+    # Observability
+    log_json: bool = True
+    sentry_dsn: str = ""
 
     # Background scheduler
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60
     email_sync_seconds: int = 600
+    background_job_sweep_seconds: int = 30
 
     # Push notifications (Firebase Cloud Messaging)
     fcm_project_id: str = ""

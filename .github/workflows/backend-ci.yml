@@ -90,17 +90,32 @@ jobs:
     name: Docker Build Validation
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: raghvi
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: raghvi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U raghvi -d raghvi"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - uses: actions/checkout@v4
 
       - name: Build backend image
         run: docker build -t raghvi-backend:ci ./backend
 
-      - name: Start backend container
+      - name: Start backend container (migrations then serve)
         run: |
           docker run -d \
             --name raghvi-backend-ci \
-            -p 8000:8000 \
+            --network host \
             -e DATABASE_URL=postgresql+asyncpg://raghvi:pass@localhost:5432/raghvi \
             -e JWT_SECRET_KEY=test-secret-key \
             -e JWT_ALGORITHM=HS256 \
@@ -110,7 +125,7 @@ jobs:
 
       - name: Wait for backend
         run: |
-          for i in {1..15}; do
+          for i in {1..20}; do
             if curl -fs http://127.0.0.1:8000/health; then
               echo "Backend is healthy."
               exit 0
@@ -142,3 +157,29 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  security-scan:
+    name: Dependency & SAST Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+
+      - name: Install Python
+        working-directory: backend
+        run: uv python install 3.13
+
+      - name: Bandit (static security analysis)
+        working-directory: backend
+        run: uvx bandit -r app -ll -ii -q
+
+      - name: pip-audit (dependency vulnerabilities)
+        working-directory: backend
+        run: |
+          uv export --format requirements-txt --no-dev --no-emit-project > requirements.txt
+          uvx pip-audit -r requirements.txt

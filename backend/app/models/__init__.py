@@ -6,6 +6,7 @@ without creating circular import issues with app.db.base.
 """
 
 from app.models.action import ActionProposal
+from app.models.background_job import BackgroundJob
 from app.models.communication import CommunicationItem
 from app.models.connected_account import ConnectedAccount
 from app.models.conversation import Conversation
@@ -24,6 +25,7 @@ from app.models.voice import SystemVoice, UserVoice
 
 __all__ = [
     "ActionProposal",
+    "BackgroundJob",
     "CommunicationItem",
     "ConnectedAccount",
     "Conversation",

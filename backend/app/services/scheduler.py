@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.db.session import async_session_maker
 from app.models.connected_account import ConnectedAccount
 from app.models.user import User
+from app.services.background_jobs import JobQueue
 from app.services.briefing_service import BriefingService
 from app.services.connected_account_service import ConnectedAccountService
 from app.services.notification_service import NotificationService
@@ -28,6 +29,7 @@ REMINDER_JOB_ID = "due_reminders"
 SUBSCRIPTION_JOB_ID = "subscription_expiry"
 BRIEFING_JOB_ID = "daily_briefings"
 EMAIL_SYNC_JOB_ID = "email_sync"
+BACKGROUND_JOBS_JOB_ID = "background_jobs"
 
 _scheduler: AsyncIOScheduler | None = None
 
@@ -128,6 +130,19 @@ async def _email_sync_job() -> None:
             logger.error(f"email_sync job failed: {type(e).__name__}: {e}")
 
 
+async def run_background_jobs(session: AsyncSession) -> int:
+    """Process the durable background-job queue (extraction, retries)."""
+    return await JobQueue.process_pending(session)
+
+
+async def _background_jobs_job() -> None:
+    async with async_session_maker() as session:
+        try:
+            await run_background_jobs(session)
+        except Exception as e:
+            logger.error(f"background_jobs job failed: {type(e).__name__}: {e}")
+
+
 def start_scheduler() -> AsyncIOScheduler:
     """Start the scheduler and register jobs. Idempotent."""
     global _scheduler
@@ -170,6 +185,15 @@ def start_scheduler() -> AsyncIOScheduler:
         "interval",
         seconds=settings.email_sync_seconds,
         id=EMAIL_SYNC_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        _background_jobs_job,
+        "interval",
+        seconds=settings.background_job_sweep_seconds,
+        id=BACKGROUND_JOBS_JOB_ID,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
