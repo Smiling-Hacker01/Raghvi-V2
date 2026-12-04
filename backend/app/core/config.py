@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # largest legitimate upload (voice/meeting audio) with headroom.
     max_request_body_bytes: int = 50 * 1024 * 1024
 
+    # Observability
+    log_json: bool = True
+    sentry_dsn: str = ""
+
     # Background scheduler
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60

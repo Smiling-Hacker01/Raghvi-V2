@@ -27,6 +27,8 @@ dependencies = [
     "python-multipart>=0.0.18",
     "edge-tts>=7.0.0",
     "slowapi>=0.1.9",
+    "prometheus-client>=0.20",
+    "sentry-sdk[fastapi]>=2.0",
 ]
 
 [dependency-groups]
