@@ -1,0 +1,66 @@
+# Render Blueprint for the Raghvi backend.
+# In Render: New > Blueprint > connect this repo. Render reads this file,
+# builds the Docker image, runs migrations (preDeployCommand), and deploys.
+# The database is hosted on Neon (free, persistent, pgvector-capable), so
+# DATABASE_URL is a secret you paste in the dashboard rather than a managed
+# Render database. Set every `sync: false` secret under the service's
+# Environment tab. See docs/07-deployment/RENDER.md for the full walkthrough.
+services:
+  - type: web
+    name: raghvi-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free # a keep-warm pinger (see .github/workflows/keep-warm.yml) stops idle spin-down
+    region: oregon
+    healthCheckPath: /health
+    autoDeploy: true
+    # Run migrations once per deploy, before the new version serves traffic.
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "15"
+      - key: REFRESH_TOKEN_EXPIRE_DAYS
+        value: "30"
+      - key: LOG_JSON
+        value: "true"
+      - key: AI_PROVIDER
+        value: gemini
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-001
+      # --- Secrets: set these in the Render dashboard (never committed) ---
+      # Neon pooled connection string, e.g.
+      # postgresql://user:pass@ep-xxx-pooler.region.aws.neon.tech/raghvi?sslmode=require
+      # The app coerces it to the asyncpg driver automatically.
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: STRIPE_API_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_CREDENTIALS_PATH
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false

@@ -1,0 +1,49 @@
+# Keeps the free Render web service from spinning down when idle.
+# Render free instances sleep after ~15 minutes without traffic, which adds a
+# cold-start delay to the next request. This pings /health every 10 minutes so
+# the service stays warm at no cost.
+#
+# Setup: add a repository variable RENDER_HEALTH_URL pointing at the deployed
+# health endpoint (e.g. https://raghvi-backend.onrender.com/health) under
+# Settings > Secrets and variables > Actions > Variables. If it is unset the
+# job exits cleanly without failing.
+#
+# Note: GitHub's scheduled runs can be delayed or dropped under load, so for a
+# firmer interval use an external pinger such as cron-job.org (see RENDER.md).
+name: keep-warm
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping health endpoint
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "RENDER_HEALTH_URL is not set; skipping keep-warm ping."
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            code=$(curl -fsS -o /dev/null -w "%{http_code}" --max-time 60 --retry 2 "$HEALTH_URL" || true)
+            echo "Attempt $attempt: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Service is warm."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Health check did not return 200 after retries (service may be cold-starting)."
+          exit 0
