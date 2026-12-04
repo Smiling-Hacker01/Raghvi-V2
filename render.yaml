@@ -36,32 +36,84 @@ services:
       - key: EMBEDDING_MODEL
         value: gemini-embedding-001
       # --- Secrets: set these in the Render dashboard (never committed) ---
+      # Every key below is `sync: false`, so Render keeps them empty until you
+      # fill them in the service's Environment tab. Leaving one empty simply
+      # disables that feature — the app still boots.
+
+      # Core (required) -----------------------------------------------------
       # Neon pooled connection string, e.g.
       # postgresql://user:pass@ep-xxx-pooler.region.aws.neon.tech/raghvi?sslmode=require
-      # The app coerces it to the asyncpg driver automatically.
+      # The app coerces it to asyncpg and strips libpq-only params automatically.
       - key: DATABASE_URL
         sync: false
+      # Primary model + embeddings provider (required).
       - key: GEMINI_API_KEY
         sync: false
+
+      # AI fallback providers (optional) ------------------------------------
+      # Any key you set auto-joins the failover chain (see services/ai/chain.py).
+      # Free: GROQ, OPEN_ROUTER, GITHUB_TOKEN, HUGGING_FACE. Paid: OPENAI.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPEN_ROUTER_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: HUGGING_FACE_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+
+      # Gmail connect (per-user OAuth, optional) ----------------------------
+      # REDIRECT_URI must be your deployed callback and match Google Console:
+      # https://<service>.onrender.com/connected-accounts/oauth/google/callback
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+
+      # Push notifications — FCM (optional) ---------------------------------
+      # FCM_CREDENTIALS_PATH points at the service-account JSON mounted as a
+      # Render Secret File. Leave both empty to run without push.
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_CREDENTIALS_PATH
+        sync: false
+
+      # Payments — Stripe (optional) ----------------------------------------
       - key: STRIPE_API_KEY
         sync: false
       - key: STRIPE_PUBLISHABLE_KEY
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
-      - key: FCM_PROJECT_ID
+
+      # Voice — premium TTS providers (optional) ----------------------------
+      # Basic voice works out of the box via edge_tts (no key). Set these only
+      # for premium/cloning providers; self-hosted ones take an endpoint URL.
+      - key: ELEVENLABS_API_KEY
         sync: false
-      - key: FCM_CREDENTIALS_PATH
+      - key: CARTESIA_API_KEY
         sync: false
-      - key: SENTRY_DSN
+      - key: DEEPGRAM_API_KEY
         sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: INDICF5_ENDPOINT_URL
+        sync: false
+      - key: COQUI_ENDPOINT_URL
+        sync: false
+
+      # Voice sample storage — AWS S3 (optional) ----------------------------
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
       - key: S3_BUCKET
         sync: false
-      - key: GOOGLE_OAUTH_CLIENT_ID
-        sync: false
-      - key: GOOGLE_OAUTH_CLIENT_SECRET
+
+      # Error tracking — Sentry (optional) ----------------------------------
+      - key: SENTRY_DSN
         sync: false
