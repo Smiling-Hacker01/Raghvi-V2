@@ -27,6 +27,9 @@ from app.api.users import router as users_router
 from app.api.voices import router as voices_router
 from app.api.webhooks import router as webhooks_router
 from app.core.config import get_settings
+from app.core.observability import init_sentry, setup_logging
+from app.middleware.body_size_limit import BodySizeLimitMiddleware
+from app.middleware.observability import RequestContextMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.services.creator_seed import ensure_creator_seeded_on_startup
 
@@ -36,19 +39,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan events for FastAPI app."""
-    # Ensure all DB tables exist on startup
-    import app.models  # noqa: F401
-    from app.db.base import Base
+    # Verify DB connectivity. The schema is owned by Alembic migrations
+    # (run at deploy time), not created here.
+    from sqlalchemy import text
+
     from app.db.session import engine
 
     retries = 3
     db_ready = False
     while retries > 0:
         try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
             db_ready = True
-            logger.info("Database schema initialized on startup.")
+            logger.info("Database connection verified on startup.")
             break
         except Exception as e:
             retries -= 1
@@ -61,7 +65,6 @@ async def lifespan(app: FastAPI):
             else:
                 logger.warning(
                     f"Database not available on startup ({e}). "
-                    "Startup proceeding without schema sync. "
                     "Liveness (/health) active; readiness (/ready) will report status."
                 )
 
@@ -91,6 +94,9 @@ app = FastAPI(
 
 _settings = get_settings()
 
+setup_logging(json_logs=_settings.log_json)
+init_sentry(_settings.sentry_dsn)
+
 # Per-IP rate limiting (brute-force / abuse protection).
 limiter = Limiter(
     key_func=get_remote_address,
@@ -100,6 +106,9 @@ limiter = Limiter(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+# Reject oversized request bodies before any routing/parsing.
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=_settings.max_request_body_bytes)
 
 if _settings.security_headers_enabled:
     app.add_middleware(SecurityHeadersMiddleware)
@@ -113,6 +122,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Correlation id, access logging, and metrics — added last so it is the
+# outermost middleware and sees every request/response.
+app.add_middleware(RequestContextMiddleware)
 
 # Include all routers
 app.include_router(auth_router)
@@ -138,6 +151,15 @@ app.include_router(webhooks_router)
 async def root() -> dict[str, str]:
     """Root endpoint."""
     return {"service": "raghvi-backend", "status": "running"}
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics():
+    """Prometheus metrics scrape endpoint."""
+    from fastapi import Response
+    from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/connected-account-presets", tags=["connected-accounts"], include_in_schema=False)
