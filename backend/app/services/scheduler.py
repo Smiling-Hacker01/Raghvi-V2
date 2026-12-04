@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import async_session_maker
+from app.models.connected_account import ConnectedAccount
 from app.models.user import User
 from app.services.briefing_service import BriefingService
+from app.services.connected_account_service import ConnectedAccountService
 from app.services.notification_service import NotificationService
 from app.services.push import PushMessage, PushService
 from app.services.reminder_service import ReminderService
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 REMINDER_JOB_ID = "due_reminders"
 SUBSCRIPTION_JOB_ID = "subscription_expiry"
 BRIEFING_JOB_ID = "daily_briefings"
+EMAIL_SYNC_JOB_ID = "email_sync"
 
 _scheduler: AsyncIOScheduler | None = None
 
@@ -65,6 +68,32 @@ async def run_daily_briefings(session: AsyncSession) -> int:
     return sent
 
 
+async def run_email_sync(session: AsyncSession, limit: int = 15) -> int:
+    """Poll every user's active email accounts so Raghvi stays current automatically."""
+    user_ids = (
+        await session.scalars(
+            select(ConnectedAccount.user_id)
+            .where(
+                ConnectedAccount.account_type == "email",
+                ConnectedAccount.is_active,
+            )
+            .distinct()
+        )
+    ).all()
+    total = 0
+    for user_id in user_ids:
+        try:
+            results = await ConnectedAccountService.sync_all_accounts(
+                user_id=str(user_id), session=session, limit=limit
+            )
+            total += sum(r.new_messages_count for r in results)
+        except Exception as e:
+            logger.error(f"email sync failed for user {user_id}: {type(e).__name__}: {e}")
+    if total:
+        logger.info(f"Auto-synced {total} new email(s) across {len(user_ids)} user(s)")
+    return total
+
+
 async def _due_reminders_job() -> None:
     async with async_session_maker() as session:
         try:
@@ -89,6 +118,14 @@ async def _daily_briefings_job() -> None:
             await run_daily_briefings(session)
         except Exception as e:
             logger.error(f"daily_briefings job failed: {type(e).__name__}: {e}")
+
+
+async def _email_sync_job() -> None:
+    async with async_session_maker() as session:
+        try:
+            await run_email_sync(session)
+        except Exception as e:
+            logger.error(f"email_sync job failed: {type(e).__name__}: {e}")
 
 
 def start_scheduler() -> AsyncIOScheduler:
@@ -124,6 +161,15 @@ def start_scheduler() -> AsyncIOScheduler:
         hour=8,
         minute=0,
         id=BRIEFING_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        _email_sync_job,
+        "interval",
+        seconds=settings.email_sync_seconds,
+        id=EMAIL_SYNC_JOB_ID,
         replace_existing=True,
         max_instances=1,
         coalesce=True,

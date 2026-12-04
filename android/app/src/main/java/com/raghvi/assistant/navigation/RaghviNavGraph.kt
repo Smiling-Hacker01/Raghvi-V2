@@ -13,6 +13,7 @@ import androidx.navigation.compose.rememberNavController
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.ui.backendstatus.BackendStatusScreen
 import com.raghvi.assistant.ui.chat.ChatScreen
+import com.raghvi.assistant.ui.integrations.IntegrationsScreen
 import com.raghvi.assistant.ui.login.LoginScreen
 import com.raghvi.assistant.ui.meetings.MeetingsScreen
 import com.raghvi.assistant.ui.memories.MemoriesScreen
@@ -33,6 +34,7 @@ object RaghviDestinations {
     const val MEMORIES = "memories"
     const val TASKS = "tasks"
     const val PRIVACY = "privacy"
+    const val INTEGRATIONS = "integrations"
 }
 
 @Composable
@@ -162,12 +164,19 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
             PrivacyScreen(
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToTab = { destination -> navigateToTab(destination) },
+                onNavigateToIntegrations = {
+                    navController.navigate(RaghviDestinations.INTEGRATIONS)
+                },
                 onAccountDeleted = {
                     navController.navigate(RaghviDestinations.LOGIN) {
                         popUpTo(navController.graph.id) { inclusive = true }
                     }
                 }
             )
+        }
+
+        composable(RaghviDestinations.INTEGRATIONS) {
+            IntegrationsScreen(onNavigateBack = { navController.popBackStack() })
         }
     }
 }
