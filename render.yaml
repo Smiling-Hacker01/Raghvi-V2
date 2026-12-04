@@ -1,30 +1,23 @@
 # Render Blueprint for the Raghvi backend.
 # In Render: New > Blueprint > connect this repo. Render reads this file,
-# provisions the managed PostgreSQL, builds the Docker image, runs migrations
-# (preDeployCommand), and deploys. Set the `sync: false` secrets in the dashboard.
-databases:
-  - name: raghvi-postgres
-    databaseName: raghvi
-    user: raghvi
-    plan: free # upgrade to `basic`/`standard` for production (free expires after 90 days)
-
+# builds the Docker image, runs migrations (preDeployCommand), and deploys.
+# The database is hosted on Neon (free, persistent, pgvector-capable), so
+# DATABASE_URL is a secret you paste in the dashboard rather than a managed
+# Render database. Set every `sync: false` secret under the service's
+# Environment tab. See docs/07-deployment/RENDER.md for the full walkthrough.
 services:
   - type: web
     name: raghvi-backend
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    plan: free # free web instances spin down when idle; use `starter`+ for production
+    plan: free # a keep-warm pinger (see .github/workflows/keep-warm.yml) stops idle spin-down
     region: oregon
     healthCheckPath: /health
     autoDeploy: true
     # Run migrations once per deploy, before the new version serves traffic.
     preDeployCommand: alembic upgrade head
     envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: raghvi-postgres
-          property: connectionString
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: JWT_ALGORITHM
@@ -42,6 +35,11 @@ services:
       - key: EMBEDDING_MODEL
         value: gemini-embedding-001
       # --- Secrets: set these in the Render dashboard (never committed) ---
+      # Neon pooled connection string, e.g.
+      # postgresql://user:pass@ep-xxx-pooler.region.aws.neon.tech/raghvi?sslmode=require
+      # The app coerces it to the asyncpg driver automatically.
+      - key: DATABASE_URL
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: STRIPE_API_KEY

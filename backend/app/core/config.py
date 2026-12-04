@@ -21,15 +21,38 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def _use_async_driver(cls, value: str) -> str:
-        """Managed hosts (e.g. Render) emit a bare postgres URL; the app and
-        Alembic both run on asyncpg, so coerce the driver."""
-        if value.startswith("postgresql+"):
+        """Normalize managed-host Postgres URLs for asyncpg.
+
+        Managed hosts emit a bare ``postgres(ql)://`` URL that the app and
+        Alembic must run on the asyncpg driver, so coerce the scheme. Hosts
+        like Neon also append ``?sslmode=require``; asyncpg does not accept
+        ``sslmode`` (that is a libpq/psycopg name) and would raise on connect,
+        so rename it to asyncpg's ``ssl`` parameter, which takes the same mode.
+        """
+        if not value.startswith(("postgresql://", "postgres://", "postgresql+")):
             return value
         if value.startswith("postgresql://"):
-            return value.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if value.startswith("postgres://"):
-            return value.replace("postgres://", "postgresql+asyncpg://", 1)
+            value = value.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif value.startswith("postgres://"):
+            value = value.replace("postgres://", "postgresql+asyncpg://", 1)
+        if "+asyncpg" in value.split("://", 1)[0]:
+            value = cls._sslmode_to_ssl(value)
         return value
+
+    @staticmethod
+    def _sslmode_to_ssl(url: str) -> str:
+        """Rewrite a ``sslmode`` query parameter to asyncpg's ``ssl``."""
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        parts = urlsplit(url)
+        if "sslmode" not in parts.query:
+            return url
+        pairs = [
+            ("ssl" if key == "sslmode" else key, val)
+            for key, val in parse_qsl(parts.query, keep_blank_values=True)
+            if key != "ssl"  # drop any pre-existing ssl so sslmode wins
+        ]
+        return urlunsplit(parts._replace(query=urlencode(pairs)))
 
     # JWT / Authentication
     jwt_secret_key: str

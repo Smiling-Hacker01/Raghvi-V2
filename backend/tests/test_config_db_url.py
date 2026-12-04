@@ -21,3 +21,24 @@ def test_async_url_is_unchanged():
 
 def test_sqlite_url_is_unchanged():
     assert _url("sqlite+aiosqlite:///:memory:") == "sqlite+aiosqlite:///:memory:"
+
+
+def test_neon_sslmode_is_translated_to_asyncpg_ssl():
+    # asyncpg rejects libpq's `sslmode`; it must become `ssl`.
+    assert (
+        _url("postgresql://u:p@ep-x-pooler.aws.neon.tech/raghvi?sslmode=require")
+        == "postgresql+asyncpg://u:p@ep-x-pooler.aws.neon.tech/raghvi?ssl=require"
+    )
+
+
+def test_sslmode_translation_preserves_other_query_params():
+    assert (
+        _url("postgres://u:p@h/db?sslmode=verify-full&application_name=raghvi")
+        == "postgresql+asyncpg://u:p@h/db?ssl=verify-full&application_name=raghvi"
+    )
+
+
+def test_url_without_sslmode_keeps_query_untouched():
+    assert _url("postgresql://u:p@h/db?connect_timeout=5") == (
+        "postgresql+asyncpg://u:p@h/db?connect_timeout=5"
+    )
