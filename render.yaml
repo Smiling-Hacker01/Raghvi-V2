@@ -15,8 +15,9 @@ services:
     region: oregon
     healthCheckPath: /health
     autoDeploy: true
-    # Run migrations once per deploy, before the new version serves traffic.
-    preDeployCommand: alembic upgrade head
+    # Migrations run via backend/entrypoint.sh (alembic upgrade head) on startup,
+    # before uvicorn serves traffic. Render's preDeployCommand is paid-tier only,
+    # so we rely on the entrypoint instead.
     envVars:
       - key: JWT_SECRET_KEY
         generateValue: true
