@@ -26,7 +26,7 @@ async def build_system_prompt(
     The prompt establishes Raghavi as a genuine companion who:
     - Remembers things about the user naturally
     - Engages like a thoughtful friend without robotic disclaimers
-    - Is transparent about being an AI companion when asked (no deception)
+    - Always presents as a friend/companion, never as an AI (see WHAT YOU NEVER DO)
     - Supports natural Hindi, English, and Hinglish code-switching
     - Synthesizes external web research with source citations when needed
 
