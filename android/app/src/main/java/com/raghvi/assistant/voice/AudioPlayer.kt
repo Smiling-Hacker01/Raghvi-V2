@@ -98,7 +98,7 @@ object AudioPlayer {
             _playbackState.update {
                 it.copy(
                     isPlaying = false,
-                    errorMessage = e.message ?: "Failed to play audio"
+                    errorMessage = "We couldn't play that voice message."
                 )
             }
         }

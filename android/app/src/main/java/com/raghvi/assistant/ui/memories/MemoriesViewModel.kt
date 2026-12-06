@@ -6,6 +6,7 @@ import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.MemoryApprovalRequest
 import com.raghvi.assistant.network.MemoryCreateRequest
 import com.raghvi.assistant.network.MemoryItem
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +50,7 @@ class MemoriesViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "Failed to load memories"
+                        errorMessage = friendlyError(e, "We couldn't load your memories.")
                     )
                 }
             }
@@ -62,7 +63,7 @@ class MemoriesViewModel : ViewModel() {
                 ApiClient.authApi.approveMemory(id, MemoryApprovalRequest(approved = true))
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to approve memory: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't approve that memory. Please try again.")) }
             }
         }
     }
@@ -73,7 +74,7 @@ class MemoriesViewModel : ViewModel() {
                 ApiClient.authApi.approveMemory(id, MemoryApprovalRequest(approved = false))
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to reject memory: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't reject that memory. Please try again.")) }
             }
         }
     }
@@ -84,7 +85,7 @@ class MemoriesViewModel : ViewModel() {
                 ApiClient.authApi.deleteMemory(id)
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to delete memory: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't delete that memory. Please try again.")) }
             }
         }
     }
@@ -96,7 +97,7 @@ class MemoriesViewModel : ViewModel() {
                 ApiClient.authApi.createMemory(MemoryCreateRequest(content = content.trim()))
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to save memory: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't save that memory. Please try again.")) }
             }
         }
     }
@@ -110,7 +111,7 @@ class MemoriesViewModel : ViewModel() {
                 ApiClient.authApi.createMemory(MemoryCreateRequest(content = trimmed))
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to update memory: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that memory. Please try again.")) }
             }
         }
     }

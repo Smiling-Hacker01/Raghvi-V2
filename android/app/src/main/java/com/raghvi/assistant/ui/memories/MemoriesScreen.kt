@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -37,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.MemoryItem
+import com.raghvi.assistant.ui.components.RaghviEmptyState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,65 +252,58 @@ fun MemoriesScreen(
             }
 
             // Memory Content List
-            if (uiState.isLoading) {
+            val fullList = if (uiState.selectedTab == 0) uiState.approvedMemories else uiState.pendingMemories
+            val filteredList = if (searchQuery.isBlank() || uiState.selectedTab != 0) fullList else {
+                fullList.filter { it.content.contains(searchQuery, ignoreCase = true) }
+            }
+
+            if (uiState.isLoading && fullList.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else {
-                val fullList = if (uiState.selectedTab == 0) uiState.approvedMemories else uiState.pendingMemories
-                val filteredList = if (searchQuery.isBlank() || uiState.selectedTab != 0) fullList else {
-                    fullList.filter { it.content.contains(searchQuery, ignoreCase = true) }
-                }
-
-                if (filteredList.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.Psychology,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.outlineVariant,
-                                modifier = Modifier.size(64.dp)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                if (uiState.selectedTab == 0) {
-                                    if (searchQuery.isNotBlank()) "No memories match '$searchQuery'"
-                                    else "No saved memories yet."
-                                } else "No pending memories awaiting review.",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                if (uiState.selectedTab == 0) "Raghvi automatically remembers important facts during conversation, or you can add them above."
-                                else "When Raghvi detects personal or sensitive facts, they appear here for your explicit approval.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredList, key = { it.id }) { memory ->
-                            MemoryCard(
-                                memory = memory,
-                                isPending = uiState.selectedTab == 1,
-                                onApprove = { viewModel.approveMemory(memory.id) },
-                                onReject = { viewModel.rejectMemory(memory.id) },
-                                onEdit = { editingMemory = memory },
-                                onDelete = { memoryToDelete = memory }
-                            )
+                PullToRefreshBox(
+                    isRefreshing = uiState.isLoading,
+                    onRefresh = { viewModel.loadMemories() },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (filteredList.isEmpty()) {
+                        val isError = uiState.errorMessage != null && fullList.isEmpty()
+                        val isSearch = uiState.selectedTab == 0 && searchQuery.isNotBlank()
+                        RaghviEmptyState(
+                            icon = if (isError) Icons.Default.CloudOff else Icons.Default.Psychology,
+                            title = when {
+                                isError -> "Can't load your memories"
+                                isSearch -> "No matches found"
+                                uiState.selectedTab == 0 -> "No memories yet"
+                                else -> "Nothing to review"
+                            },
+                            subtitle = when {
+                                isError -> "Check your connection and pull down to try again."
+                                isSearch -> "Try a different search."
+                                uiState.selectedTab == 0 -> "Raghvi remembers important things as you chat — or add one above."
+                                else -> "When Raghvi spots something personal, it'll appear here for your approval."
+                            },
+                            actionLabel = if (isError) "Try again" else null,
+                            onAction = if (isError) ({ viewModel.loadMemories() }) else null
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredList, key = { it.id }) { memory ->
+                                MemoryCard(
+                                    memory = memory,
+                                    isPending = uiState.selectedTab == 1,
+                                    onApprove = { viewModel.approveMemory(memory.id) },
+                                    onReject = { viewModel.rejectMemory(memory.id) },
+                                    onEdit = { editingMemory = memory },
+                                    onDelete = { memoryToDelete = memory }
+                                )
+                            }
                         }
                     }
                 }

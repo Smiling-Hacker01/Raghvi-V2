@@ -13,6 +13,7 @@ import androidx.navigation.compose.rememberNavController
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.ui.backendstatus.BackendStatusScreen
 import com.raghvi.assistant.ui.chat.ChatScreen
+import com.raghvi.assistant.ui.forgotpassword.ForgotPasswordScreen
 import com.raghvi.assistant.ui.integrations.IntegrationsScreen
 import com.raghvi.assistant.ui.login.LoginScreen
 import com.raghvi.assistant.ui.meetings.MeetingsScreen
@@ -27,6 +28,7 @@ object RaghviDestinations {
     const val SPLASH = "splash"
     const val LOGIN = "login"
     const val REGISTER = "register"
+    const val FORGOT_PASSWORD = "forgot_password"
     const val WELCOME = "welcome"
     const val BACKEND_STATUS = "backend_status"
     const val CHAT = "chat"
@@ -87,7 +89,17 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
                 },
                 onNavigateToRegister = {
                     navController.navigate(RaghviDestinations.REGISTER)
+                },
+                onNavigateToForgotPassword = {
+                    navController.navigate(RaghviDestinations.FORGOT_PASSWORD)
                 }
+            )
+        }
+
+        composable(RaghviDestinations.FORGOT_PASSWORD) {
+            ForgotPasswordScreen(
+                onResetComplete = { navController.popBackStack() },
+                onNavigateBack = { navController.popBackStack() }
             )
         }
 

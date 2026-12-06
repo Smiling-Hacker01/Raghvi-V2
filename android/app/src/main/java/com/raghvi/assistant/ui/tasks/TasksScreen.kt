@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
@@ -42,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.TaskItem
+import com.raghvi.assistant.ui.components.RaghviEmptyState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -318,59 +321,51 @@ fun TasksScreen(
             }
 
             // Task List
-            if (uiState.isLoading) {
+            if (uiState.isLoading && uiState.tasks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (uiState.tasks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.TaskAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.size(64.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            "No tasks in this view.",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Create a new task above or ask Raghvi in voice chat to add one!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                PullToRefreshBox(
+                    isRefreshing = uiState.isLoading,
+                    onRefresh = { viewModel.loadTasks() },
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    items(uiState.tasks, key = { it.id }) { task ->
-                        TaskCard(
-                            task = task,
-                            onToggleComplete = {
-                                val isCurrentlyCompleted = task.status.equals("completed", ignoreCase = true)
-                                if (isCurrentlyCompleted) {
-                                    viewModel.updateTask(id = task.id, status = "pending")
-                                } else {
-                                    viewModel.completeTask(task.id)
-                                }
-                            },
-                            onEdit = { editingTask = task },
-                            onDelete = { taskToDelete = task }
+                    if (uiState.tasks.isEmpty()) {
+                        val isError = uiState.errorMessage != null
+                        RaghviEmptyState(
+                            icon = if (isError) Icons.Default.CloudOff else Icons.Default.TaskAlt,
+                            title = if (isError) "Can't load your tasks" else "No tasks here yet",
+                            subtitle = if (isError)
+                                "Check your connection and pull down to try again."
+                            else
+                                "Add one above, or just ask Raghvi to remember it for you.",
+                            actionLabel = if (isError) "Try again" else null,
+                            onAction = if (isError) ({ viewModel.loadTasks() }) else null
                         )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(uiState.tasks, key = { it.id }) { task ->
+                                TaskCard(
+                                    task = task,
+                                    onToggleComplete = {
+                                        val isCurrentlyCompleted = task.status.equals("completed", ignoreCase = true)
+                                        if (isCurrentlyCompleted) {
+                                            viewModel.updateTask(id = task.id, status = "pending")
+                                        } else {
+                                            viewModel.completeTask(task.id)
+                                        }
+                                    },
+                                    onEdit = { editingTask = task },
+                                    onDelete = { taskToDelete = task }
+                                )
+                            }
+                        }
                     }
                 }
             }

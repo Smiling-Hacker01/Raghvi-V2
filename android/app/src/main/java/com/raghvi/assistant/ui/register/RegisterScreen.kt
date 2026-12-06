@@ -33,9 +33,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.raghvi.assistant.ui.components.BrandMark
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.RegisterRequest
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.launch
 
 @Composable
@@ -74,7 +77,7 @@ fun RegisterScreen(
                 ApiClient.tokens().saveTokens(tokens.access_token, tokens.refresh_token)
                 onRegisterSuccess()
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Registration failed. Username or email may already be taken."
+                errorMessage = friendlyError(e, "We couldn't create your account. That username or email may already be taken.")
             } finally {
                 isLoading = false
             }
@@ -89,7 +92,9 @@ fun RegisterScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Create your account", style = MaterialTheme.typography.headlineSmall)
+        BrandMark()
+        Spacer(modifier = Modifier.height(20.dp))
+        Text("Create your account", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
             "Start your journey with Raghvi",
             style = MaterialTheme.typography.bodyMedium,

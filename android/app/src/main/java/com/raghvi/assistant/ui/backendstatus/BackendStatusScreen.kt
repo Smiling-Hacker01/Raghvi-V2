@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.raghvi.assistant.network.ApiClient
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.launch
 
 private sealed interface BackendCheckState {
@@ -41,7 +42,7 @@ fun BackendStatusScreen() {
             val ready = ApiClient.healthApi.getReady().status
             BackendCheckState.Success(health, ready)
         } catch (e: Exception) {
-            BackendCheckState.Error(e.message ?: "Unknown error")
+            BackendCheckState.Error(friendlyError(e, "We couldn't reach Raghvi right now."))
         }
     }
 

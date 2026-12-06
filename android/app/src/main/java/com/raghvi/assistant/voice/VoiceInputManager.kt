@@ -147,7 +147,7 @@ class VoiceInputManager(private val context: Context) {
             _inputState.update { it.copy(isListening = true, error = null, partialText = "") }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start speech recognition", e)
-            _inputState.update { it.copy(isListening = false, error = e.message) }
+            _inputState.update { it.copy(isListening = false, error = "Voice input isn't available right now.") }
             if (isContinuous) {
                 mainHandler.postDelayed({
                     if (isContinuous) startListening(activeLanguage)

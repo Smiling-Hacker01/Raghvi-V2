@@ -12,6 +12,7 @@ import com.raghvi.assistant.network.MeetingActionItem
 import com.raghvi.assistant.network.MeetingCreateRequest
 import com.raghvi.assistant.network.MeetingNoteItem
 import com.raghvi.assistant.network.MeetingUpdateRequest
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,7 +58,7 @@ class MeetingsViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "Failed to load meeting notes: ${e.message}"
+                        errorMessage = friendlyError(e, "We couldn't load your meeting notes.")
                     )
                 }
             }
@@ -112,7 +113,7 @@ class MeetingsViewModel : ViewModel() {
                     it.copy(
                         isUploading = false,
                         uploadProgressMessage = null,
-                        errorMessage = "Audio processing failed: ${e.message}"
+                        errorMessage = friendlyError(e, "We couldn't process that recording. Please try again.")
                     )
                 }
             }
@@ -150,7 +151,7 @@ class MeetingsViewModel : ViewModel() {
                     it.copy(
                         isUploading = false,
                         uploadProgressMessage = null,
-                        errorMessage = "Failed to create meeting notes: ${e.message}"
+                        errorMessage = friendlyError(e, "We couldn't save your meeting notes.")
                     )
                 }
             }
@@ -174,7 +175,7 @@ class MeetingsViewModel : ViewModel() {
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Update failed: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that. Please try again.")) }
             }
         }
     }
@@ -190,7 +191,7 @@ class MeetingsViewModel : ViewModel() {
                     )
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Delete failed: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't delete that. Please try again.")) }
             }
         }
     }

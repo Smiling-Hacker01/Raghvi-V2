@@ -56,6 +56,29 @@ data class UserProfile(
     val preferences: JsonObject = JsonObject(emptyMap())
 )
 
+@Serializable
+data class UpdateProfileRequest(
+    val name: String? = null,
+    val phone: String? = null,
+    val email: String? = null
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    val current_password: String,
+    val new_password: String
+)
+
+@Serializable
+data class ForgotPasswordRequest(val email: String)
+
+@Serializable
+data class ResetPasswordRequest(
+    val email: String,
+    val code: String,
+    val new_password: String
+)
+
 // M2 — Chat Models
 @Serializable
 data class ChatSendRequest(
@@ -287,6 +310,18 @@ interface RaghviApiService {
 
     @GET("/auth/me")
     suspend fun getMe(): UserProfile
+
+    @PATCH("/auth/me")
+    suspend fun updateProfile(@Body request: UpdateProfileRequest): UserProfile
+
+    @POST("/auth/change-password")
+    suspend fun changePassword(@Body request: ChangePasswordRequest)
+
+    @POST("/auth/forgot-password")
+    suspend fun forgotPassword(@Body request: ForgotPasswordRequest)
+
+    @POST("/auth/reset-password")
+    suspend fun resetPassword(@Body request: ResetPasswordRequest)
 
     // Push device registration
     @POST("/devices/register")

@@ -6,6 +6,7 @@ import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.TaskCreateRequest
 import com.raghvi.assistant.network.TaskItem
 import com.raghvi.assistant.network.TaskUpdateRequest
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +52,7 @@ class TasksViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "Failed to load tasks"
+                        errorMessage = friendlyError(e, "We couldn't load your tasks.")
                     )
                 }
             }
@@ -77,7 +78,7 @@ class TasksViewModel : ViewModel() {
                 )
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to create task: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't create that task. Please try again.")) }
             }
         }
     }
@@ -104,7 +105,7 @@ class TasksViewModel : ViewModel() {
                 )
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to update task: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that task. Please try again.")) }
             }
         }
     }
@@ -115,7 +116,7 @@ class TasksViewModel : ViewModel() {
                 ApiClient.authApi.completeTask(id)
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to complete task: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that task. Please try again.")) }
             }
         }
     }
@@ -126,7 +127,7 @@ class TasksViewModel : ViewModel() {
                 ApiClient.authApi.deleteTask(id)
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to delete task: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't delete that task. Please try again.")) }
             }
         }
     }

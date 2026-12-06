@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ConnectedAccount
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,7 +54,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
         try {
             accounts = ApiClient.authApi.getConnectedAccounts()
         } catch (e: Exception) {
-            statusMessage = "Couldn't load accounts: ${e.message}"
+            statusMessage = friendlyError(e, "We couldn't load your connected accounts.")
         }
     }
 
@@ -125,7 +126,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                                     .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                             )
                         } catch (e: Exception) {
-                            statusMessage = "Failed to launch Google sign-in: ${e.message}"
+                            statusMessage = "We couldn't open Google sign-in. Please try again."
                         }
                     }
                 }
@@ -152,7 +153,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                                 .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                         )
                     } catch (e: Exception) {
-                        statusMessage = "Couldn't open notification settings: ${e.message}"
+                        statusMessage = "We couldn't open notification settings on this device."
                     }
                 }
             )
@@ -172,7 +173,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                             statusMessage = "Sync complete — $total new messages."
                             refreshAccounts()
                         } catch (e: Exception) {
-                            statusMessage = "Email sync failed: ${e.message}"
+                            statusMessage = friendlyError(e, "We couldn't sync your email right now.")
                         } finally {
                             isBusy = false
                         }
