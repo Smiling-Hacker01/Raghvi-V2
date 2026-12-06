@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.middleware.auth import get_current_user
+from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.security.jwt import (
@@ -20,10 +22,19 @@ from app.security.jwt import (
     refresh_token_expires_at,
 )
 from app.security.password import hash_password, verify_password
+from app.services.email import send_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+# Password-reset tuning: a short numeric code emailed to the user, valid briefly,
+# with a hard cap on guesses to make brute force of the 6-digit space infeasible.
+RESET_CODE_TTL_MINUTES = 15
+RESET_CODE_MAX_ATTEMPTS = 5
+_GENERIC_RESET_RESPONSE = {
+    "message": "If an account exists for that email, a reset code has been sent."
+}
 
 
 class AuthTokens(BaseModel):
@@ -73,6 +84,54 @@ class UserProfile(BaseModel):
     name: str | None
     phone: str | None
     preferences: dict
+
+
+class UpdateProfileRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, min_length=3, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "@" not in value:
+            raise ValueError("email must be valid")
+        return value.strip().lower()
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=8, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+async def _revoke_all_refresh_tokens(session: AsyncSession, user_id: str) -> None:
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC).replace(tzinfo=None))
+    )
 
 
 async def _issue_tokens(session: AsyncSession, user_id: str) -> AuthTokens:
@@ -176,3 +235,129 @@ async def me(current_user: CurrentUser) -> UserProfile:
         phone=current_user.phone,
         preferences=current_user.preferences,
     )
+
+
+@router.patch("/me", response_model=UserProfile)
+async def update_me(
+    request: UpdateProfileRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> UserProfile:
+    if request.name is not None:
+        current_user.name = request.name.strip() or None
+    if request.phone is not None:
+        current_user.phone = request.phone.strip() or None
+    if request.email is not None and request.email != current_user.email:
+        current_user.email = request.email
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="That email is already in use"
+        ) from exc
+    await session.commit()
+    return UserProfile(
+        id=current_user.id,
+        username=current_user.username,
+        email=current_user.email,
+        name=current_user.name,
+        phone=current_user.phone,
+        preferences=current_user.preferences,
+    )
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    request: ChangePasswordRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> None:
+    if not verify_password(request.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect"
+        )
+    current_user.password_hash = hash_password(request.new_password)
+    # Force other sessions to re-authenticate with the new password.
+    await _revoke_all_refresh_tokens(session, current_user.id)
+    await session.commit()
+
+
+@router.post("/forgot-password")
+async def forgot_password(request: ForgotPasswordRequest, session: DbSession) -> dict[str, str]:
+    """Begin a password reset. Always responds identically to avoid leaking which
+    emails are registered."""
+    user = await session.scalar(select(User).where(User.email == request.email))
+    if user is not None:
+        # Invalidate any outstanding codes, then issue a fresh one.
+        await session.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=datetime.now(UTC).replace(tzinfo=None))
+        )
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        session.add(
+            PasswordResetToken(
+                user_id=user.id,
+                code_hash=hash_token(code),
+                expires_at=datetime.now(UTC) + timedelta(minutes=RESET_CODE_TTL_MINUTES),
+            )
+        )
+        await session.commit()
+        await send_email(
+            recipient=user.email,
+            subject="Your Raghvi password reset code",
+            body=(
+                f"Hi{(' ' + user.name) if user.name else ''},\n\n"
+                f"Your Raghvi password reset code is: {code}\n\n"
+                f"It expires in {RESET_CODE_TTL_MINUTES} minutes. Enter it in the app to set a "
+                "new password.\n\nIf you didn't request this, you can safely ignore this email."
+            ),
+        )
+    return _GENERIC_RESET_RESPONSE
+
+
+@router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_password(request: ResetPasswordRequest, session: DbSession) -> None:
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="That code is invalid or has expired. Please request a new one.",
+    )
+    user = await session.scalar(select(User).where(User.email == request.email))
+    if user is None:
+        raise invalid
+
+    token = await session.scalar(
+        select(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .order_by(PasswordResetToken.created_at.desc())
+    )
+    if token is None:
+        raise invalid
+
+    expires_at = token.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at <= datetime.now(UTC):
+        raise invalid
+
+    if token.attempts >= RESET_CODE_MAX_ATTEMPTS:
+        token.used_at = datetime.now(UTC).replace(tzinfo=None)
+        await session.commit()
+        raise invalid
+
+    token.attempts += 1
+    if not secrets.compare_digest(token.code_hash, hash_token(request.code)):
+        await session.commit()
+        raise invalid
+
+    user.password_hash = hash_password(request.new_password)
+    token.used_at = datetime.now(UTC).replace(tzinfo=None)
+    await _revoke_all_refresh_tokens(session, user.id)
+    await session.commit()
