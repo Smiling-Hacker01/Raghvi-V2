@@ -133,6 +133,13 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_model: str = "gpt-4o"
     github_timeout_seconds: int = 15
+    # Hard per-provider deadline enforced by the failover chain. Bounds each
+    # attempt so a hanging/slow provider fails over fast instead of stalling the
+    # whole request (which previously had no effective ceiling).
+    ai_request_timeout_seconds: int = 25
+    # Deadline for a single embedding call; on timeout retrieval degrades to
+    # keyword search instead of blocking the chat response.
+    embedding_timeout_seconds: int = 8
 
     # Stripe configuration
     stripe_api_key: str = ""

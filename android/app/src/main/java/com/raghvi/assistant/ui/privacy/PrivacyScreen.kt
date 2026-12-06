@@ -54,6 +54,7 @@ import android.net.Uri
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.BriefingPreferences
 import com.raghvi.assistant.network.VoiceSettings
+import com.raghvi.assistant.network.friendlyError
 import androidx.core.content.ContextCompat
 import com.raghvi.assistant.voice.RaghviVoiceDaemonService
 import kotlinx.coroutines.launch
@@ -78,6 +79,15 @@ fun PrivacyScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var customVoiceName by remember { mutableStateOf("") }
     var isCloningVoice by remember { mutableStateOf(false) }
+
+    // Account (profile + password)
+    var profileUsername by remember { mutableStateOf("") }
+    var profileName by remember { mutableStateOf("") }
+    var profilePhone by remember { mutableStateOf("") }
+    var isSavingProfile by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var isChangingPassword by remember { mutableStateOf(false) }
 
     val voicePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -106,7 +116,7 @@ fun PrivacyScreen(
                     statusMessage = res.message
                     customVoiceName = ""
                 } catch (e: Exception) {
-                    statusMessage = "Voice cloning failed: ${e.message}"
+                    statusMessage = friendlyError(e, "We couldn't set up your voice. Please try again.")
                 } finally {
                     isCloningVoice = false
                 }
@@ -115,6 +125,13 @@ fun PrivacyScreen(
     }
 
     LaunchedEffect(Unit) {
+        try {
+            val me = ApiClient.authApi.getMe()
+            profileUsername = me.username
+            profileName = me.name ?: ""
+            profilePhone = me.phone ?: ""
+        } catch (_: Exception) {}
+
         try {
             val prefs = ApiClient.authApi.getBriefingPreferences()
             isBriefingOptedIn = prefs.opt_in
@@ -179,6 +196,122 @@ fun PrivacyScreen(
                 }
             }
 
+            // Account — profile details
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Your account", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (profileUsername.isNotBlank()) {
+                        Text(
+                            "Signed in as $profileUsername",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = profileName,
+                        onValueChange = { profileName = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = profilePhone,
+                        onValueChange = { profilePhone = it },
+                        label = { Text("Phone (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isSavingProfile = true
+                                try {
+                                    val updated = ApiClient.authApi.updateProfile(
+                                        com.raghvi.assistant.network.UpdateProfileRequest(
+                                            name = profileName.trim(),
+                                            phone = profilePhone.trim()
+                                        )
+                                    )
+                                    profileName = updated.name ?: ""
+                                    profilePhone = updated.phone ?: ""
+                                    statusMessage = "Profile saved"
+                                } catch (e: Exception) {
+                                    statusMessage = friendlyError(e, "We couldn't save your profile.")
+                                } finally {
+                                    isSavingProfile = false
+                                }
+                            }
+                        },
+                        enabled = !isSavingProfile,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isSavingProfile) "Saving…" else "Save profile")
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    androidx.compose.material3.HorizontalDivider()
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text("Change password", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it },
+                        label = { Text("Current password") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        label = { Text("New password") },
+                        singleLine = true,
+                        supportingText = {
+                            if (newPassword.isNotEmpty() && newPassword.length < 8) {
+                                Text("Must be at least 8 characters", color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isChangingPassword = true
+                                try {
+                                    ApiClient.authApi.changePassword(
+                                        com.raghvi.assistant.network.ChangePasswordRequest(
+                                            current_password = currentPassword,
+                                            new_password = newPassword
+                                        )
+                                    )
+                                    currentPassword = ""
+                                    newPassword = ""
+                                    statusMessage = "Password updated"
+                                } catch (e: Exception) {
+                                    statusMessage = friendlyError(e, "We couldn't change your password.")
+                                } finally {
+                                    isChangingPassword = false
+                                }
+                            }
+                        },
+                        enabled = currentPassword.isNotBlank() && newPassword.length >= 8 && !isChangingPassword,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isChangingPassword) "Updating…" else "Update password")
+                    }
+                }
+            }
+
             // Proactive Briefing Opt-In
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -207,7 +340,7 @@ fun PrivacyScreen(
                                         )
                                         statusMessage = if (checked) "Briefings enabled" else "Briefings disabled"
                                     } catch (e: Exception) {
-                                        statusMessage = "Failed to update preferences: ${e.message}"
+                                        statusMessage = friendlyError(e, "We couldn't save your preferences.")
                                     }
                                 }
                             }
@@ -219,10 +352,10 @@ fun PrivacyScreen(
             // Voice & Speech Synthesis Preferences
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Voice & Speech Synthesis", style = MaterialTheme.typography.titleMedium)
+                    Text("Voice & Speech", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Configure AI speech responses (IndicF5 cloned voice & Swara Neural) and voice wake phrase detection.",
+                        "Choose how Raghvi speaks and set your wake word.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -243,7 +376,7 @@ fun PrivacyScreen(
                                         ApiClient.authApi.updateVoiceSettings(updated)
                                         statusMessage = if (checked) "Voice speech enabled" else "Voice speech disabled"
                                     } catch (e: Exception) {
-                                        statusMessage = "Failed to update voice settings: ${e.message}"
+                                        statusMessage = friendlyError(e, "We couldn't update your voice settings.")
                                     }
                                 }
                             }
@@ -279,7 +412,7 @@ fun PrivacyScreen(
                                         ApiClient.authApi.updateVoiceSettings(updated)
                                         statusMessage = if (checked) "Wake phrase activation enabled (listening in background)" else "Wake phrase disabled"
                                     } catch (e: Exception) {
-                                        statusMessage = "Failed to update wake phrase: ${e.message}"
+                                        statusMessage = friendlyError(e, "We couldn't update your wake word.")
                                     }
                                 }
                             }
@@ -291,13 +424,13 @@ fun PrivacyScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        "Custom Voice Cloning (Feed Manual Voice Sample)",
+                        "Make Raghvi sound like you",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Upload a 10–30s recording of your own voice (.mp3, .wav, .m4a). IndicF5 will clone your voice so Raghvi talks in your exact voice!",
+                        "Upload a 10–30s clip of your voice (.mp3, .wav, .m4a) and Raghvi can reply in your own voice.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -324,7 +457,7 @@ fun PrivacyScreen(
                                             }
                                             statusMessage = "Reset to default Raghvi voice."
                                         } catch (e: Exception) {
-                                            statusMessage = "Failed to reset voice: ${e.message}"
+                                            statusMessage = friendlyError(e, "We couldn't reset your voice.")
                                         }
                                     }
                                 }
@@ -336,7 +469,7 @@ fun PrivacyScreen(
                         } else {
                             SuggestionChip(
                                 onClick = {},
-                                label = { Text("Active: Official Raghvi (IndicF5 Clone)") }
+                                label = { Text("Active: Raghvi's default voice") }
                             )
                         }
                     }
@@ -411,7 +544,7 @@ fun PrivacyScreen(
                                     val export = ApiClient.authApi.exportUserData()
                                     statusMessage = "Export generated successfully (${export.size} top-level categories)."
                                 } catch (e: Exception) {
-                                    statusMessage = "Export failed: ${e.message}"
+                                    statusMessage = friendlyError(e, "We couldn't export your data right now.")
                                 } finally {
                                     isLoading = false
                                 }
@@ -464,7 +597,7 @@ fun PrivacyScreen(
                                 ApiClient.tokens().clearTokens()
                                 onAccountDeleted()
                             } catch (e: Exception) {
-                                statusMessage = "Deletion failed: ${e.message}"
+                                statusMessage = friendlyError(e, "We couldn't delete your account. Please try again.")
                             }
                         }
                     },

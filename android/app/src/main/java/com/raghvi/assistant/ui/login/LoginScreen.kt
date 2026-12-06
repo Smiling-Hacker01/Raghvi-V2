@@ -30,16 +30,20 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.raghvi.assistant.ui.components.BrandMark
 import com.raghvi.assistant.notifications.DeviceRegistrar
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.LoginRequest
+import com.raghvi.assistant.network.friendlyError
 import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
     onLoginSuccess: () -> Unit,
-    onNavigateToRegister: () -> Unit = {}
+    onNavigateToRegister: () -> Unit = {},
+    onNavigateToForgotPassword: () -> Unit = {}
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -62,7 +66,7 @@ fun LoginScreen(
                 DeviceRegistrar.registerCurrentToken(context)
                 onLoginSuccess()
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Login failed"
+                errorMessage = friendlyError(e, "We couldn't sign you in. Please check your username and password.")
             } finally {
                 isLoading = false
             }
@@ -76,8 +80,16 @@ fun LoginScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Sign in to Raghvi", style = MaterialTheme.typography.headlineSmall)
-        Spacer(modifier = Modifier.height(24.dp))
+        BrandMark()
+        Spacer(modifier = Modifier.height(20.dp))
+        Text("Welcome back", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Sign in to continue with Raghvi",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(28.dp))
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
@@ -123,7 +135,13 @@ fun LoginScreen(
                 Text("Sign in")
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        androidx.compose.material3.TextButton(
+            onClick = onNavigateToForgotPassword,
+            modifier = Modifier.align(Alignment.End)
+        ) {
+            Text("Forgot password?")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         androidx.compose.foundation.layout.Row(
             verticalAlignment = Alignment.CenterVertically
         ) {

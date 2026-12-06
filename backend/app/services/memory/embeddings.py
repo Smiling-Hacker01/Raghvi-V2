@@ -36,7 +36,13 @@ class EmbeddingService:
 
         if self.provider == "gemini" and self._gemini_key:
             try:
-                return await self._embed_gemini(text)
+                # Bound the call so a slow/hung embedding request degrades to
+                # keyword retrieval instead of stalling the chat response.
+                timeout = get_settings().embedding_timeout_seconds
+                return await asyncio.wait_for(self._embed_gemini(text), timeout=timeout)
+            except TimeoutError:
+                logger.warning(f"Gemini embedding timed out after {timeout}s; using keyword search")
+                return None
             except Exception as e:
                 logger.warning(f"Gemini embedding failed ({type(e).__name__}): {str(e)[:120]}")
                 return None

@@ -7,6 +7,7 @@ import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ChatMessage
 import com.raghvi.assistant.network.ChatSendRequest
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
+import com.raghvi.assistant.network.friendlyError
 import com.raghvi.assistant.voice.AudioPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,7 +66,7 @@ class ChatViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoadingHistory = false,
-                        errorMessage = e.message ?: "Failed to load conversation history"
+                        errorMessage = friendlyError(e, "We couldn't load your conversation. Pull to try again.")
                     )
                 }
             }
@@ -78,7 +79,7 @@ class ChatViewModel : ViewModel() {
                 ApiClient.authApi.clearChatHistory()
                 _uiState.update { it.copy(messages = emptyList()) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = "Failed to clear history: ${e.message}") }
+                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't clear your conversation. Please try again.")) }
             }
         }
     }
@@ -194,7 +195,7 @@ class ChatViewModel : ViewModel() {
                     _uiState.update {
                         it.copy(
                             isSending = false,
-                            errorMessage = "Failed to deliver message: ${e.message ?: "Network error"}. Tap retry to try again.",
+                            errorMessage = friendlyError(fallbackError, "Your message didn't go through. Tap retry to send it again."),
                             pendingMessageRetry = trimmed
                         )
                     }

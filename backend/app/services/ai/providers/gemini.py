@@ -23,7 +23,9 @@ class GeminiAdapter(AIProviderAdapter):
         self.api_key = settings.gemini_api_key
         self.model = settings.gemini_model
         self.timeout = settings.gemini_timeout_seconds
-        self.max_retries = 3
+        # One retry only: the provider chain already fails over to other
+        # providers, so retrying 3x here just inflated latency before failover.
+        self.max_retries = 2
         self.retry_delay = 1
 
         # Initialize Gemini client with API key

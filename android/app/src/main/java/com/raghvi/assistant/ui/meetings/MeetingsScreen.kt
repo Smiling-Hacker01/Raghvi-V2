@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
@@ -46,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.MeetingActionItem
 import com.raghvi.assistant.network.MeetingNoteItem
+import com.raghvi.assistant.ui.components.RaghviEmptyState
 import com.raghvi.assistant.ui.components.RaghviBottomBar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -319,46 +322,44 @@ fun MeetingsScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (uiState.meetings.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 32.dp),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Filled.Audiotrack,
-                            contentDescription = null,
-                            modifier = Modifier.size(56.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (searchInput.isBlank()) "No meeting notes yet" else "No matching meeting notes",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Upload an audio recording or paste a transcript above to extract structured notes.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                PullToRefreshBox(
+                    isRefreshing = uiState.isLoading,
+                    onRefresh = { viewModel.loadMeetings(searchInput.ifBlank { null }) },
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    items(uiState.meetings, key = { it.id }) { note ->
-                        MeetingNoteCard(
-                            note = note,
-                            onExport = { viewModel.exportMarkdown(context, note) },
-                            onEdit = { editingMeeting = note },
-                            onDelete = { deletingMeeting = note }
+                    if (uiState.meetings.isEmpty()) {
+                        val isError = uiState.errorMessage != null
+                        val isSearch = searchInput.isNotBlank()
+                        RaghviEmptyState(
+                            icon = if (isError) Icons.Filled.CloudOff else Icons.Filled.Audiotrack,
+                            title = when {
+                                isError -> "Can't load your notes"
+                                isSearch -> "No matching notes"
+                                else -> "No meeting notes yet"
+                            },
+                            subtitle = when {
+                                isError -> "Check your connection and pull down to try again."
+                                isSearch -> "Try a different search."
+                                else -> "Upload a recording or paste a transcript above, and Raghvi will turn it into clean notes."
+                            },
+                            actionLabel = if (isError) "Try again" else null,
+                            onAction = if (isError) ({ viewModel.loadMeetings(searchInput.ifBlank { null }) }) else null
                         )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(uiState.meetings, key = { it.id }) { note ->
+                                MeetingNoteCard(
+                                    note = note,
+                                    onExport = { viewModel.exportMarkdown(context, note) },
+                                    onEdit = { editingMeeting = note },
+                                    onDelete = { deletingMeeting = note }
+                                )
+                            }
+                        }
                     }
                 }
             }

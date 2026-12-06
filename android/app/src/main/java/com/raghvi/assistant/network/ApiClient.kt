@@ -2,6 +2,7 @@ package com.raghvi.assistant.network
 
 import android.content.Context
 import com.raghvi.assistant.BuildConfig
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,6 +15,16 @@ object ApiClient {
         coerceInputValues = true
         isLenient = true
     }
+
+    // Generous timeouts: the backend can be slow on a cold start, and chat
+    // responses wait on an LLM. The default 10s read timeout cut every request
+    // off before it could complete.
+    private fun OkHttpClient.Builder.withTimeouts(): OkHttpClient.Builder = this
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+
     private lateinit var tokenManager: TokenManager
 
     var onAuthenticationRequired: (() -> Unit)? = null
@@ -30,9 +41,14 @@ object ApiClient {
         return tokenManager
     }
 
+    private val refreshClient: OkHttpClient by lazy {
+        OkHttpClient.Builder().withTimeouts().build()
+    }
+
     private val refreshRetrofit: Retrofit by lazy {
         Retrofit.Builder()
             .baseUrl(BuildConfig.BASE_URL)
+            .client(refreshClient)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
     }
@@ -43,6 +59,7 @@ object ApiClient {
 
     private val authenticatedClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .withTimeouts()
             .addInterceptor(
                 AuthInterceptor(
                     tokenStore = tokens(),

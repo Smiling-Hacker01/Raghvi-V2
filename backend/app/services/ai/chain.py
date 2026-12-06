@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from app.core.config import get_settings
@@ -247,6 +248,7 @@ class AIProviderChain:
 
         last_error = None
         attempted_providers = []
+        per_provider_timeout = get_settings().ai_request_timeout_seconds
 
         # Try each provider in chain
         for provider_name, adapter in self.provider_chain:
@@ -254,11 +256,16 @@ class AIProviderChain:
             try:
                 logger.debug(f"Attempting to send message via: {provider_name}")
 
-                response, tokens = await adapter.send_message(
-                    messages=messages,
-                    system_prompt=system_prompt,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
+                # Hard deadline per provider: a hung/slow provider must fail over
+                # quickly instead of stalling the whole request indefinitely.
+                response, tokens = await asyncio.wait_for(
+                    adapter.send_message(
+                        messages=messages,
+                        system_prompt=system_prompt,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                    ),
+                    timeout=per_provider_timeout,
                 )
 
                 logger.info(
@@ -266,6 +273,12 @@ class AIProviderChain:
                 )
                 return response, tokens, provider_name
 
+            except TimeoutError as e:
+                last_error = e
+                logger.warning(
+                    f"Provider {provider_name} timed out after {per_provider_timeout}s. "
+                    f"Attempting next provider..."
+                )
             except Exception as e:
                 last_error = e
                 logger.debug(

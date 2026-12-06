@@ -15,6 +15,7 @@ from app.models.device_token import DeviceToken
 from app.models.meeting_note import MeetingNote
 from app.models.memory import Memory
 from app.models.message import Message
+from app.models.password_reset_token import PasswordResetToken
 from app.models.payment import PaymentTransaction, WebhookEvent
 from app.models.refresh_token import RefreshToken
 from app.models.reminder import Reminder  # noqa: F401
@@ -34,6 +35,7 @@ __all__ = [
     "MeetingNote",
     "Memory",
     "Message",
+    "PasswordResetToken",
     "RefreshToken",
     "SubscriptionPlan",
     "User",

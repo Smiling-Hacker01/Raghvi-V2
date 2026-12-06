@@ -170,7 +170,7 @@ fun ChatScreen(
                                         tint = if (uiState.isLiveGeminiMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                     Text(
-                                        if (uiState.isLiveGeminiMode) "IndicF5 Voice" else "Standard Chat",
+                                        if (uiState.isLiveGeminiMode) "Voice on" else "Voice off",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (uiState.isLiveGeminiMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
@@ -179,7 +179,7 @@ fun ChatScreen(
                             }
                         }
                         Text(
-                            if (uiState.isSending) "Thinking & Synthesizing Voice..." else "Personal AI Companion",
+                            if (uiState.isSending) "Typing…" else "Always here for you",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -280,16 +280,17 @@ fun ChatScreen(
                             modifier = Modifier.padding(32.dp)
                         ) {
                             Text(
-                                "नमस्ते! I am Raghvi.",
-                                style = MaterialTheme.typography.titleMedium,
+                                "नमस्ते! मैं Raghvi हूँ।",
+                                style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                "Ask me anything in Hinglish, Hindi, or English. Tap the microphone to talk or type below!",
+                                "Type or tap the mic to start — I'm listening in Hindi, Hinglish or English.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
                     }
@@ -335,7 +336,7 @@ fun ChatScreen(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                "Raghvi is responding & synthesizing speech...",
+                                                "Raghvi is typing…",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -384,7 +385,7 @@ fun ChatScreen(
                             )
                         }
                         Text(
-                            if (uiState.partialVoiceText.isNotBlank()) uiState.partialVoiceText else "Listening in Hindi/Hinglish... Speak now",
+                            if (uiState.partialVoiceText.isNotBlank()) uiState.partialVoiceText else "Listening… speak now",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.weight(1f)
@@ -414,7 +415,7 @@ fun ChatScreen(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        placeholder = { Text("Message Raghvi in Hinglish/Hindi...") },
+                        placeholder = { Text("Message Raghvi…") },
                         modifier = Modifier.weight(1f),
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp)
@@ -577,9 +578,9 @@ fun MessageBubble(
                         }
                     }
 
-                    // Provider badge
+                    // Voice badge
                     Text(
-                        message.audio_provider ?: "IndicF5",
+                        "Voice",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -668,7 +669,7 @@ fun ActionProposalCard(
                                         }
                                         context.startActivity(intent)
                                     } catch (e: Exception) {
-                                        Toast.makeText(context, "Could not open Meet link: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "We couldn't open the meeting link.", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -685,7 +686,7 @@ fun ActionProposalCard(
                                 isDispatched = res.isSuccess
                                 Toast.makeText(
                                     context,
-                                    if (res.isSuccess) "Opened calendar event" else res.exceptionOrNull()?.message ?: "Failed",
+                                    if (res.isSuccess) "Opened your calendar" else res.exceptionOrNull()?.message ?: "We couldn't open your calendar.",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
@@ -740,7 +741,7 @@ fun ActionProposalCard(
                             isDispatched = res.isSuccess
                             Toast.makeText(
                                 context,
-                                if (res.isSuccess) "Opened WhatsApp" else res.exceptionOrNull()?.message ?: "Failed",
+                                if (res.isSuccess) "Opened WhatsApp" else res.exceptionOrNull()?.message ?: "We couldn't open WhatsApp.",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -802,7 +803,7 @@ fun ActionProposalCard(
                             isDispatched = res.isSuccess
                             Toast.makeText(
                                 context,
-                                if (res.isSuccess) "Opened Email Client" else res.exceptionOrNull()?.message ?: "Failed",
+                                if (res.isSuccess) "Opened your email app" else res.exceptionOrNull()?.message ?: "We couldn't open your email app.",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
