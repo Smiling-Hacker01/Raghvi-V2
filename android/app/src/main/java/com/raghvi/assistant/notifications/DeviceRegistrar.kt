@@ -13,9 +13,15 @@ import kotlinx.coroutines.launch
 object DeviceRegistrar {
 
     fun registerCurrentToken(context: Context) {
-        FirebaseMessaging.getInstance().token
-            .addOnSuccessListener { token -> register(token) }
-            .addOnFailureListener { e -> Log.w(TAG, "Fetching FCM token failed: ${e.message}") }
+        // FirebaseMessaging.getInstance() throws synchronously if Firebase isn't
+        // initialized; never let that bubble up and block the caller (e.g. sign-in).
+        try {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token -> register(token) }
+                .addOnFailureListener { e -> Log.w(TAG, "Fetching FCM token failed: ${e.message}") }
+        } catch (e: Exception) {
+            Log.w(TAG, "FCM unavailable; skipping device registration: ${e.message}")
+        }
     }
 
     fun register(token: String) {

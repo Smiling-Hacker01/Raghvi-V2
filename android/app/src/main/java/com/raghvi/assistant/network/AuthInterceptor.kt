@@ -9,8 +9,26 @@ class AuthInterceptor(
     private val refreshApi: Lazy<RaghviApiService>,
     private val onAuthenticationRequired: () -> Unit = {}
 ) : Interceptor {
+
+    // Unauthenticated endpoints: never attach a token and never run the refresh /
+    // session-expired logic on their responses. Otherwise a leftover (stale) token
+    // could be attached to login, and a legitimate 401 (wrong password) would be
+    // mistaken for an expired session — triggering a refresh into the old account,
+    // clearing tokens, or firing "session expired" instead of a clean error.
+    private val publicPaths = setOf(
+        "/auth/login",
+        "/auth/register",
+        "/auth/signup",
+        "/auth/refresh",
+        "/auth/forgot-password",
+        "/auth/reset-password",
+    )
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
+        if (originalRequest.url.encodedPath in publicPaths) {
+            return chain.proceed(originalRequest)
+        }
         val accessToken = tokenStore.getAccessToken()
         val authenticatedRequest = if (accessToken.isNullOrBlank()) {
             originalRequest
