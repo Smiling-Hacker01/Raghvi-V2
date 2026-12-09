@@ -27,10 +27,9 @@ async def send_email(recipient: str, subject: str, body: str) -> bool:
     """Send a plain-text email. Returns True on success, False otherwise."""
     settings = get_settings()
 
-    if settings.brevo_api_key:
-        if await _send_via_brevo(settings, recipient, subject, body):
-            return True
-        # Fall through to SMTP only if it's actually configured.
+    # Prefer Brevo; fall through to SMTP only if Brevo is unconfigured or fails.
+    if settings.brevo_api_key and await _send_via_brevo(settings, recipient, subject, body):
+        return True
 
     if settings.email_user and settings.email_password:
         return await asyncio.to_thread(_send_via_smtp, settings, recipient, subject, body)
@@ -79,7 +78,9 @@ def _send_via_smtp(settings, recipient: str, subject: str, body: str) -> bool:
         msg["From"] = _from_address(settings)
         msg["To"] = recipient
 
-        with smtplib.SMTP_SSL(settings.email_smtp_host, settings.email_smtp_port, timeout=_SMTP_TIMEOUT) as server:
+        with smtplib.SMTP_SSL(
+            settings.email_smtp_host, settings.email_smtp_port, timeout=_SMTP_TIMEOUT
+        ) as server:
             server.login(settings.email_user, settings.email_password)
             server.send_message(msg)
         logger.info("Sent '%s' email to %s via SMTP", subject, recipient)
