@@ -9,6 +9,7 @@ import com.raghvi.assistant.network.ChatSendRequest
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
 import com.raghvi.assistant.network.friendlyError
 import com.raghvi.assistant.voice.AudioPlayer
+import com.raghvi.assistant.voice.RaghviTts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -145,9 +146,14 @@ class ChatViewModel : ViewModel() {
                         )
                     }
 
-                    // Auto-play voice if enabled
-                    if (_uiState.value.isVoiceAutoPlayEnabled && liveResponse.audio_base64 != null && context != null) {
-                        AudioPlayer.playBase64(context, assistantMsg.id, liveResponse.audio_base64)
+                    // Auto-play voice if enabled; fall back to on-device TTS when the
+                    // backend returned no cloned-voice audio.
+                    if (_uiState.value.isVoiceAutoPlayEnabled && context != null) {
+                        if (!liveResponse.audio_base64.isNullOrBlank()) {
+                            AudioPlayer.playBase64(context, assistantMsg.id, liveResponse.audio_base64)
+                        } else {
+                            RaghviTts.speak(context, liveResponse.assistant_message)
+                        }
                     }
 
                 } else {
@@ -174,9 +180,14 @@ class ChatViewModel : ViewModel() {
                         )
                     }
 
-                    // Auto-play voice if enabled
-                    if (_uiState.value.isVoiceAutoPlayEnabled && audioBase64 != null && context != null) {
-                        AudioPlayer.playBase64(context, assistantMsg.id, audioBase64)
+                    // Auto-play voice if enabled; fall back to on-device TTS when there's
+                    // no cloned-voice audio.
+                    if (_uiState.value.isVoiceAutoPlayEnabled && context != null) {
+                        if (!audioBase64.isNullOrBlank()) {
+                            AudioPlayer.playBase64(context, assistantMsg.id, audioBase64)
+                        } else {
+                            RaghviTts.speak(context, response.assistant_message)
+                        }
                     }
                 }
             } catch (e: Exception) {

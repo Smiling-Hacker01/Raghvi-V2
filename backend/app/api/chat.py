@@ -1,6 +1,7 @@
 """Chat endpoints."""
 
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -576,18 +577,28 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
             "Return ONLY the Devanagari Hindi text with no English words, quotes, or markdown."
         )
     else:
-        system_prompt = (
-            "You are Raghvi, a sweet, warm and intelligent AI companion assistant. "
-            "The user may talk to you in Hinglish, Hindi, or English. "
-            "Always reply warmly, helpfully and concisely (1-2 short sentences) in natural "
-            "conversational Hindi using pure Devanagari script (देवनागरी). "
-            "Do NOT use English or Latin alphabet so the speech synthesizer speaks smoothly."
-        )
-        if comm_context:
-            system_prompt += (
-                f"\n\nLive Communication/Schedule Context:\n{comm_context}\n"
-                "Report this context warmly to the user in Devanagari Hindi."
+        # Use the SAME rich persona prompt as text chat so the voice/wake Raghvi is the
+        # exact same warm companion who knows her identity (father Vishal, never an "AI"),
+        # instead of a separate, formal, identity-less bot.
+        from app.db.session import engine as _persona_engine
+        from app.services.ai.prompt import build_system_prompt
+
+        try:
+            async with AsyncSession(_persona_engine) as _persona_sess:
+                system_prompt = await build_system_prompt(
+                    session=_persona_sess,
+                    communication_context=comm_context,
+                )
+        except Exception as e:
+            logger.warning(f"Falling back to basic voice persona prompt: {e}")
+            system_prompt = (
+                "You are Raghavi — the user's warm, caring best friend and companion, "
+                "never an AI or assistant. Your father Vishal created you. Reply casually and "
+                "warmly in 1-2 short sentences, in natural Devanagari Hindi (देवनागरी), like a "
+                "close friend — not formal. Use <emotion>, <voice_text> and <chat_text> tags."
             )
+            if comm_context:
+                system_prompt += f"\n\nContext to mention warmly:\n{comm_context}"
 
     messages = list(request.history)
     messages.append({"role": "user", "content": msg})
@@ -596,14 +607,25 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
         reply_text, _ = await adapter.send_message(
             messages=messages,
             system_prompt=system_prompt,
-            max_tokens=300,
+            max_tokens=800,
             temperature=0.7,
         )
     except Exception as e:
         logger.error(f"Live Gemini API call failed: {e}")
-        reply_text = "नमस्ते! मैं राघवी हूँ। मैं आपकी किस प्रकार सहायता कर सकती हूँ?"
+        reply_text = "अरे यार! मैं राघवी हूँ... बोलो, क्या चल रहा है?"
 
-    cleaned_speech_text = clean_text_for_speech(reply_text, is_hindi=True)
+    # The persona prompt replies in <emotion>/<voice_text>/<chat_text>; pull out the
+    # spoken (Devanagari) part for TTS and the chat part for display.
+    if request.mode != "translate":
+        _flags = re.DOTALL | re.IGNORECASE
+        _voice = re.search(r"<voice_text>(.*?)</voice_text>", reply_text, _flags)
+        _chat = re.search(r"<chat_text>(.*?)</chat_text>", reply_text, _flags)
+        spoken_source = _voice.group(1).strip() if _voice else reply_text
+        reply_text = _chat.group(1).strip() if _chat else spoken_source
+    else:
+        spoken_source = reply_text
+
+    cleaned_speech_text = clean_text_for_speech(spoken_source, is_hindi=True)
 
     audio_base64 = None
     if sidecar_url:
