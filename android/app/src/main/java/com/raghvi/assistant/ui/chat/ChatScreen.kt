@@ -30,6 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -94,7 +98,7 @@ import com.raghvi.assistant.network.ChatMessage
 import com.raghvi.assistant.voice.VoiceInputManager
 import kotlinx.serialization.json.jsonPrimitive
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     onNavigateToMeetings: () -> Unit = {},
@@ -105,6 +109,9 @@ fun ChatScreen(
     chatViewModel: ChatViewModel = viewModel()
 ) {
     val uiState by chatViewModel.uiState.collectAsState()
+    // When the keyboard is open we hide the bottom nav and lift the composer above the
+    // keyboard, so the chat layout doesn't jump/break while typing.
+    val imeVisible = WindowInsets.isImeVisible
     var inputText by remember { mutableStateOf("") }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -139,7 +146,7 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(uiState.messages.size, uiState.isSending) {
+    LaunchedEffect(uiState.messages.size, uiState.isSending, imeVisible) {
         if (uiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.messages.size - 1)
         }
@@ -216,23 +223,27 @@ fun ChatScreen(
             )
         },
         bottomBar = {
-            com.raghvi.assistant.ui.components.RaghviBottomBar(
-                currentDestination = "chat",
-                onNavigate = { destination ->
-                    when (destination) {
-                        "meetings" -> onNavigateToMeetings()
-                        "memories" -> onNavigateToMemories()
-                        "tasks" -> onNavigateToTasks()
-                        "privacy" -> onNavigateToPrivacy()
+            // Hide the tab bar while typing so it doesn't fight the keyboard.
+            if (!imeVisible) {
+                com.raghvi.assistant.ui.components.RaghviBottomBar(
+                    currentDestination = "chat",
+                    onNavigate = { destination ->
+                        when (destination) {
+                            "meetings" -> onNavigateToMeetings()
+                            "memories" -> onNavigateToMemories()
+                            "tasks" -> onNavigateToTasks()
+                            "privacy" -> onNavigateToPrivacy()
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .imePadding()
         ) {
             // Error & Retry Banner
             if (uiState.errorMessage != null) {
