@@ -1,22 +1,54 @@
 package com.raghvi.assistant.network
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 class TokenManager(context: Context) : AuthTokenStore {
     private val appContext = context.applicationContext
-    private val masterKey = MasterKey.Builder(appContext)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
 
-    private val preferences = EncryptedSharedPreferences.create(
-        appContext,
-        PREFERENCES_NAME,
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private val preferences: SharedPreferences = createEncryptedPreferences()
+
+    private fun buildEncryptedPreferences(): SharedPreferences {
+        val masterKey = MasterKey.Builder(appContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
+            appContext,
+            PREFERENCES_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    /**
+     * Builds the encrypted token store, recovering if it can't be decrypted.
+     *
+     * After a reinstall or a cloud backup restore, the stored file may have been
+     * encrypted with a Keystore master key that no longer exists, so the first read
+     * throws AEADBadTagException. We clear the corrupt file (and, if needed, the stale
+     * master key) and start fresh — the only user-visible effect is signing in again.
+     */
+    private fun createEncryptedPreferences(): SharedPreferences {
+        return try {
+            buildEncryptedPreferences()
+        } catch (_: Exception) {
+            appContext.deleteSharedPreferences(PREFERENCES_NAME)
+            try {
+                buildEncryptedPreferences()
+            } catch (_: Exception) {
+                runCatching {
+                    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+                    keyStore.load(null)
+                    keyStore.deleteEntry("_androidx_security_master_key_")
+                }
+                appContext.deleteSharedPreferences(PREFERENCES_NAME)
+                buildEncryptedPreferences()
+            }
+        }
+    }
 
     override fun saveTokens(accessToken: String, refreshToken: String) {
         preferences.edit()
