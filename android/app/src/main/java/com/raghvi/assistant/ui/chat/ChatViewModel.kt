@@ -76,8 +76,14 @@ class ChatViewModel : ViewModel() {
     fun clearHistory() {
         viewModelScope.launch {
             try {
-                ApiClient.authApi.clearChatHistory()
-                _uiState.update { it.copy(messages = emptyList()) }
+                val response = ApiClient.authApi.clearChatHistory()
+                if (response.isSuccessful) {
+                    _uiState.update { it.copy(messages = emptyList(), errorMessage = null) }
+                } else {
+                    _uiState.update {
+                        it.copy(errorMessage = "We couldn't clear your conversation. Please try again.")
+                    }
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't clear your conversation. Please try again.")) }
             }
