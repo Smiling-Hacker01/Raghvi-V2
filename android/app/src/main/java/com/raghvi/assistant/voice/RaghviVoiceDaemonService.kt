@@ -7,10 +7,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.raghvi.assistant.MainActivity
 import com.raghvi.assistant.R
 import com.raghvi.assistant.actions.ActionDispatcher
@@ -51,11 +55,41 @@ class RaghviVoiceDaemonService : Service() {
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "Starting Raghvi Voice Daemon Service...")
+
+        // A microphone foreground service may only start when RECORD_AUDIO is granted
+        // at runtime and the app is in an eligible state. Without this guard, Android 14+
+        // throws a SecurityException inside startForeground and crashes the whole app.
+        if (!hasMicPermission()) {
+            Log.w(TAG, "RECORD_AUDIO not granted; stopping voice daemon instead of crashing.")
+            stopSelf()
+            return
+        }
+
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Listening for 'Hey Raghvi'..."))
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification("Listening for 'Hey Raghvi'..."),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    0
+                }
+            )
+        } catch (e: Exception) {
+            // Ineligible state / OEM restriction / revoked permission — fail safe.
+            Log.e(TAG, "Unable to start microphone foreground service; stopping.", e)
+            stopSelf()
+            return
+        }
 
         initVoiceListener()
     }
+
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_LISTENING) {

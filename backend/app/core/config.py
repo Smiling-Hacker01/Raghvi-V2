@@ -201,6 +201,13 @@ class Settings(BaseSettings):
     email_user: str = ""
     email_password: str = ""
 
+    # Transactional email (account emails like password reset).
+    # Brevo's HTTP API is preferred because hosts like Render's free tier block
+    # outbound SMTP ports; the API uses HTTPS (443) which is always allowed.
+    brevo_api_key: str = ""
+    email_from: str = ""  # defaults to email_user when empty
+    email_from_name: str = "Raghvi"
+
     # Google OAuth 2.0 (1-Click Gmail Sync)
     google_oauth_client_id: str = ""
     google_oauth_client_secret: str = ""

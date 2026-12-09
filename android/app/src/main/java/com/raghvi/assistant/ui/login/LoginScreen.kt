@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,7 +67,10 @@ fun LoginScreen(
                 DeviceRegistrar.registerCurrentToken(context)
                 onLoginSuccess()
             } catch (e: Exception) {
-                errorMessage = friendlyError(e, "We couldn't sign you in. Please check your username and password.")
+                errorMessage = if (e is retrofit2.HttpException && e.code() == 401)
+                    "Incorrect username or password."
+                else
+                    friendlyError(e, "We couldn't sign you in. Please try again.")
             } finally {
                 isLoading = false
             }
@@ -127,7 +131,7 @@ fun LoginScreen(
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.height(18.dp),
+                    modifier = Modifier.size(20.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.onPrimary
                 )

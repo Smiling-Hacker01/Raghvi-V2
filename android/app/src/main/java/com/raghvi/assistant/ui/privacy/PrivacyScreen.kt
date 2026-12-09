@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.BriefingPreferences
@@ -88,6 +89,32 @@ fun PrivacyScreen(
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var isChangingPassword by remember { mutableStateOf(false) }
+
+    fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun startVoiceDaemon() {
+        try {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, RaghviVoiceDaemonService::class.java)
+            )
+        } catch (_: Exception) {}
+    }
+
+    // Requested when the user enables wake-phrase without mic permission yet.
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceDaemon()
+            statusMessage = "Wake phrase activation enabled (listening in background)"
+        } else {
+            voiceSettings = voiceSettings.copy(voice_activation_enabled = false)
+            statusMessage = "Microphone permission is needed for wake-phrase listening."
+        }
+    }
 
     val voicePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -140,11 +167,10 @@ fun PrivacyScreen(
         try {
             val vs = ApiClient.authApi.getVoiceSettings()
             voiceSettings = vs
-            if (vs.voice_activation_enabled) {
-                try {
-                    val serviceIntent = Intent(context, RaghviVoiceDaemonService::class.java)
-                    ContextCompat.startForegroundService(context, serviceIntent)
-                } catch (_: Exception) {}
+            // Only resume background listening if the user has actually granted the mic
+            // permission; otherwise starting a microphone foreground service would crash.
+            if (vs.voice_activation_enabled && hasMicPermission()) {
+                startVoiceDaemon()
             }
         } catch (_: Exception) {}
     }
@@ -397,20 +423,26 @@ fun PrivacyScreen(
                             onCheckedChange = { checked ->
                                 val updated = voiceSettings.copy(voice_activation_enabled = checked)
                                 voiceSettings = updated
-                                val serviceIntent = Intent(context, RaghviVoiceDaemonService::class.java)
                                 if (checked) {
-                                    try {
-                                        ContextCompat.startForegroundService(context, serviceIntent)
-                                    } catch (_: Exception) {}
+                                    // A microphone foreground service needs RECORD_AUDIO at
+                                    // runtime. Request it first; start only once granted.
+                                    if (hasMicPermission()) {
+                                        startVoiceDaemon()
+                                        statusMessage = "Wake phrase activation enabled (listening in background)"
+                                    } else {
+                                        micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    }
                                 } else {
                                     try {
-                                        context.stopService(serviceIntent)
+                                        context.stopService(
+                                            Intent(context, RaghviVoiceDaemonService::class.java)
+                                        )
                                     } catch (_: Exception) {}
+                                    statusMessage = "Wake phrase disabled"
                                 }
                                 scope.launch {
                                     try {
                                         ApiClient.authApi.updateVoiceSettings(updated)
-                                        statusMessage = if (checked) "Wake phrase activation enabled (listening in background)" else "Wake phrase disabled"
                                     } catch (e: Exception) {
                                         statusMessage = friendlyError(e, "We couldn't update your wake word.")
                                     }

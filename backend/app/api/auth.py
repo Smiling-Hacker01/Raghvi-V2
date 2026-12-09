@@ -2,7 +2,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -284,9 +284,14 @@ async def change_password(
 
 
 @router.post("/forgot-password")
-async def forgot_password(request: ForgotPasswordRequest, session: DbSession) -> dict[str, str]:
-    """Begin a password reset. Always responds identically to avoid leaking which
-    emails are registered."""
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    session: DbSession,
+    background_tasks: BackgroundTasks,
+) -> dict[str, str]:
+    """Begin a password reset. Always responds identically (and immediately) to avoid
+    leaking which emails are registered; the email is sent in the background so a slow
+    mail provider never blocks the response."""
     user = await session.scalar(select(User).where(User.email == request.email))
     if user is not None:
         # Invalidate any outstanding codes, then issue a fresh one.
@@ -307,10 +312,11 @@ async def forgot_password(request: ForgotPasswordRequest, session: DbSession) ->
             )
         )
         await session.commit()
-        await send_email(
-            recipient=user.email,
-            subject="Your Raghvi password reset code",
-            body=(
+        background_tasks.add_task(
+            send_email,
+            user.email,
+            "Your Raghvi password reset code",
+            (
                 f"Hi{(' ' + user.name) if user.name else ''},\n\n"
                 f"Your Raghvi password reset code is: {code}\n\n"
                 f"It expires in {RESET_CODE_TTL_MINUTES} minutes. Enter it in the app to set a "
