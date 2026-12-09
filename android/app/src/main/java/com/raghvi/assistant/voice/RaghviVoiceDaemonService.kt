@@ -132,10 +132,14 @@ class RaghviVoiceDaemonService : Service() {
                     )
                 )
 
-                // 1. Play cloned Hindi speech out loud even if app is closed!
+                // 1. Play cloned Hindi speech out loud even if app is closed. If the
+                // backend returned no audio (GPU voice sidecar off), fall back to the
+                // on-device TTS so the user still hears a spoken reply.
                 val audioBase64 = liveResponse.audio_base64
                 if (!audioBase64.isNullOrBlank()) {
                     AudioPlayer.playBase64(applicationContext, "bg-wake-reply", audioBase64)
+                } else {
+                    RaghviTts.speak(applicationContext, liveResponse.assistant_message)
                 }
 
                 // 2. Dispatch any scheduled meeting / WhatsApp / email action
@@ -209,6 +213,7 @@ class RaghviVoiceDaemonService : Service() {
         voiceInputManager?.stopListening()
         voiceInputManager?.destroy()
         voiceInputManager = null
+        RaghviTts.shutdown()
         serviceScope.cancel()
         super.onDestroy()
     }

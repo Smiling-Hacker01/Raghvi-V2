@@ -83,12 +83,20 @@ class VoiceInputManager(private val context: Context) {
                     it.copy(isListening = false, rmsLevel = 0f, error = errorMsg)
                 }
 
-                if (isContinuous) {
-                    mainHandler.removeCallbacksAndMessages(null)
-                    mainHandler.postDelayed({
-                        if (isContinuous) startListening(activeLanguage)
-                    }, 600)
+                // A busy/client error means the recognizer is in a bad state; recreate it
+                // so continuous listening doesn't get permanently stuck.
+                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    error == SpeechRecognizer.ERROR_CLIENT
+                ) {
+                    destroy()
+                    initRecognizer()
                 }
+
+                // Longer backoff for no-speech/timeout so we don't hammer the service.
+                val delay = if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                ) 1200L else 700L
+                scheduleRestart(delay)
             }
 
             override fun onResults(results: Bundle?) {
@@ -105,12 +113,7 @@ class VoiceInputManager(private val context: Context) {
 
                 onResultListener?.invoke(spoken, detection.matchedPhrase, command)
 
-                if (isContinuous) {
-                    mainHandler.removeCallbacksAndMessages(null)
-                    mainHandler.postDelayed({
-                        if (isContinuous) startListening(activeLanguage)
-                    }, 750)
-                }
+                scheduleRestart(750)
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -121,6 +124,20 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
         }
+    }
+
+    /** Cancel any in-flight recognition and restart after a short delay (continuous mode). */
+    private fun scheduleRestart(delayMs: Long) {
+        if (!isContinuous) return
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.postDelayed({
+            if (!isContinuous) return@postDelayed
+            try {
+                speechRecognizer?.cancel()
+            } catch (_: Exception) {
+            }
+            startListening(activeLanguage)
+        }, delayMs)
     }
 
     /**
@@ -148,11 +165,7 @@ class VoiceInputManager(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start speech recognition", e)
             _inputState.update { it.copy(isListening = false, error = "Voice input isn't available right now.") }
-            if (isContinuous) {
-                mainHandler.postDelayed({
-                    if (isContinuous) startListening(activeLanguage)
-                }, 1000)
-            }
+            scheduleRestart(1000)
         }
     }
 

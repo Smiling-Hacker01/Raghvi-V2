@@ -64,8 +64,10 @@ fun LoginScreen(
                     LoginRequest(username = username.trim(), password = password)
                 )
                 ApiClient.tokens().saveTokens(tokens.access_token, tokens.refresh_token)
-                DeviceRegistrar.registerCurrentToken(context)
+                // Navigate in first; device registration is best-effort and must never
+                // block or fail the sign-in.
                 onLoginSuccess()
+                runCatching { DeviceRegistrar.registerCurrentToken(context) }
             } catch (e: Exception) {
                 errorMessage = if (e is retrofit2.HttpException && e.code() == 401)
                     "Incorrect username or password."

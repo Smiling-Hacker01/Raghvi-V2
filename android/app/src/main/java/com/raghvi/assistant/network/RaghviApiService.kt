@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -302,11 +303,13 @@ interface RaghviApiService {
     @POST("/auth/refresh")
     suspend fun refresh(@Body request: RefreshRequest): AuthTokens
 
+    // 204 No Content endpoints return a nullable Unit so Retrofit's empty-body
+    // handling doesn't throw on success (it still throws on real HTTP errors).
     @POST("/auth/logout")
-    suspend fun logout(@Body request: LogoutRequest)
+    suspend fun logout(@Body request: LogoutRequest): Unit?
 
     @POST("/auth/revoke-all")
-    suspend fun revokeAll()
+    suspend fun revokeAll(): Unit?
 
     @GET("/auth/me")
     suspend fun getMe(): UserProfile
@@ -315,20 +318,20 @@ interface RaghviApiService {
     suspend fun updateProfile(@Body request: UpdateProfileRequest): UserProfile
 
     @POST("/auth/change-password")
-    suspend fun changePassword(@Body request: ChangePasswordRequest)
+    suspend fun changePassword(@Body request: ChangePasswordRequest): Unit?
 
     @POST("/auth/forgot-password")
     suspend fun forgotPassword(@Body request: ForgotPasswordRequest)
 
     @POST("/auth/reset-password")
-    suspend fun resetPassword(@Body request: ResetPasswordRequest)
+    suspend fun resetPassword(@Body request: ResetPasswordRequest): Unit?
 
     // Push device registration
     @POST("/devices/register")
     suspend fun registerDevice(@Body request: DeviceRegisterRequest)
 
     @DELETE("/devices/{token}")
-    suspend fun unregisterDevice(@Path("token") token: String)
+    suspend fun unregisterDevice(@Path("token") token: String): Unit?
 
     // M2 — Chat
     @POST("/chat/send")
@@ -346,8 +349,9 @@ interface RaghviApiService {
         @Query("offset") offset: Int = 0
     ): ChatHistoryResponse
 
+    // Returns 204 No Content; use Response<Unit> so the empty body doesn't throw.
     @DELETE("/chat/history")
-    suspend fun clearChatHistory()
+    suspend fun clearChatHistory(): Response<Unit>
 
     @GET("/chat/")
     suspend fun getConversation(): ConversationMetadata
@@ -386,7 +390,7 @@ interface RaghviApiService {
     ): MemoryItem
 
     @DELETE("/memories/{id}")
-    suspend fun deleteMemory(@Path("id") id: String)
+    suspend fun deleteMemory(@Path("id") id: String): Unit?
 
     // M4 — Tasks
     @GET("/tasks")
@@ -405,7 +409,7 @@ interface RaghviApiService {
     suspend fun completeTask(@Path("id") id: String): TaskItem
 
     @DELETE("/tasks/{id}")
-    suspend fun deleteTask(@Path("id") id: String)
+    suspend fun deleteTask(@Path("id") id: String): Unit?
 
     // M5 — Briefings
     @GET("/briefings/today")
@@ -435,7 +439,7 @@ interface RaghviApiService {
     suspend fun exportUserData(): JsonObject
 
     @DELETE("/users/me")
-    suspend fun deleteAccount()
+    suspend fun deleteAccount(): Unit?
 
     // Real Communications Sync (WhatsApp notifications / emails)
     @POST("/communications/seed")
@@ -514,7 +518,7 @@ interface RaghviApiService {
     ): MeetingNoteItem
 
     @DELETE("/meetings/{id}")
-    suspend fun deleteMeeting(@Path("id") id: String)
+    suspend fun deleteMeeting(@Path("id") id: String): Unit?
 
     @GET("/meetings/{id}/export")
     suspend fun exportMeetingMarkdown(@Path("id") id: String): ResponseBody
