@@ -1,0 +1,138 @@
+"""Regression tests for POST /chat/live-gemini-voice (Android default chat path).
+
+These lock in the Fix-D guarantees:
+- the endpoint is authenticated (was publicly reachable);
+- it runs as the *authenticated* user, not `select(User)` (first row) — no cross-user leak;
+- Raghvi's identity/persona prompt is built (not a generic assistant);
+- the turn is persisted to the user's conversation and appears in /chat/history.
+"""
+
+import pytest
+from httpx import AsyncClient
+
+import app.services.ai.providers.gemini as gemini_module
+
+pytestmark = pytest.mark.asyncio
+
+
+class _StubGeminiAdapter:
+    """Replaces GeminiAdapter so tests need no API key and make no network call.
+
+    Records the last system prompt so tests can assert the persona was assembled.
+    """
+
+    last_system_prompt: str | None = None
+    last_messages: list | None = None
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def send_message(self, messages, system_prompt, max_tokens=2000, temperature=0.7):
+        _StubGeminiAdapter.last_system_prompt = system_prompt
+        _StubGeminiAdapter.last_messages = messages
+        reply = (
+            "<emotion>happy</emotion>"
+            "<voice_text>अरे! मैं राघवी हूँ।</voice_text>"
+            "<chat_text>Hey! I'm Raghavi.</chat_text>"
+        )
+        return reply, 7
+
+
+@pytest.fixture(autouse=True)
+def _stub_gemini(monkeypatch):
+    monkeypatch.setattr(gemini_module, "GeminiAdapter", _StubGeminiAdapter)
+    _StubGeminiAdapter.last_system_prompt = None
+    _StubGeminiAdapter.last_messages = None
+    yield
+
+
+async def _signup(client: AsyncClient, username: str, email: str) -> dict:
+    resp = await client.post(
+        "/auth/signup",
+        json={
+            "username": username,
+            "email": email,
+            "password": "TestPassword123",
+            "name": "Test User",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    tokens = resp.json()
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+class TestLiveGeminiVoiceAuth:
+    async def test_requires_authentication(self, client: AsyncClient):
+        """Previously public — must now reject anonymous callers."""
+        resp = await client.post("/chat/live-gemini-voice", json={"message": "hi"})
+        assert resp.status_code == 401
+
+    async def test_empty_message_rejected(self, client: AsyncClient, auth_headers: dict):
+        resp = await client.post(
+            "/chat/live-gemini-voice", json={"message": "   "}, headers=auth_headers
+        )
+        assert resp.status_code == 422
+
+
+class TestLiveGeminiVoiceBehaviour:
+    async def test_returns_persona_reply(self, client: AsyncClient, auth_headers: dict):
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "who are you?"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["user_message"] == "who are you?"
+        # chat_text is surfaced to the UI
+        assert data["assistant_message"] == "Hey! I'm Raghavi."
+        # internal provider plumbing must never leak the model name as a field
+        assert "provider" in data  # label is intentional (voice provider), not the LLM
+
+    async def test_identity_prompt_is_built(self, client: AsyncClient, auth_headers: dict):
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "tell me about your dad"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        prompt = _StubGeminiAdapter.last_system_prompt or ""
+        # Persona + creator identity were assembled (not a generic assistant prompt)
+        assert "Raghavi" in prompt
+        assert "Vishal" in prompt
+
+    async def test_turn_is_persisted_to_history(self, client: AsyncClient, auth_headers: dict):
+        await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "remember I like chai"},
+            headers=auth_headers,
+        )
+        history = await client.get("/chat/history", headers=auth_headers)
+        assert history.status_code == 200
+        roles = [(m["role"], m["content"]) for m in history.json()["messages"]]
+        assert ("user", "remember I like chai") in roles
+        assert ("assistant", "Hey! I'm Raghavi.") in roles
+
+    async def test_runs_as_authenticated_user_not_first_row(self, client: AsyncClient):
+        """Two users: a message from user B must land in B's conversation, never A's.
+
+        Guards against the old `select(User)` (first-row) behaviour that both
+        misattributed context and leaked the first user's data.
+        """
+        headers_a = await _signup(client, "alice", "alice@example.com")
+        headers_b = await _signup(client, "bob", "bob@example.com")
+
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "bob's secret message"},
+            headers=headers_b,
+        )
+        assert resp.status_code == 200
+
+        hist_b = await client.get("/chat/history", headers=headers_b)
+        contents_b = [m["content"] for m in hist_b.json()["messages"]]
+        assert "bob's secret message" in contents_b
+
+        hist_a = await client.get("/chat/history", headers=headers_a)
+        contents_a = [m["content"] for m in hist_a.json()["messages"]]
+        assert "bob's secret message" not in contents_a

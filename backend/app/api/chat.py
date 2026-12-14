@@ -414,8 +414,16 @@ class LiveGeminiVoiceRequest(BaseModel):
 
 
 @router.post("/live-gemini-voice")
-async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
+async def live_gemini_voice(
+    request: LiveGeminiVoiceRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> dict:
     """Live conversational Gemini chat with zero-shot voice synthesis.
+
+    Authenticated: runs as the signed-in user, so Raghvi loads that user's memories,
+    conversation history and voice preferences, and persists her reply — exactly like
+    POST /chat/send — while keeping the IndicF5 cloned-voice synthesis.
 
     Translates & responds to Hinglish/English intelligently without static mapping.
     """
@@ -434,6 +442,7 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
             detail="Message cannot be empty",
         )
 
+    user_id = str(current_user.id)
     settings = get_settings()
     sidecar_url = (request.sidecar_url or settings.indicf5_endpoint_url or "").rstrip("/")
 
@@ -443,20 +452,16 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
     action_proposal_dict = None
 
     if request.mode != "translate":
-        from sqlalchemy import select
-        from sqlalchemy.ext.asyncio import AsyncSession
-
-        from app.db.session import engine
-        from app.models.user import User
         from app.services.communication_service import CommunicationService
 
         comm_intent = CommunicationService.parse_communication_intent(msg)
         if comm_intent:
             try:
-                async with AsyncSession(engine) as db_sess:
-                    user = await db_sess.scalar(select(User))
+                if current_user:
+                    db_sess = session
+                    u_id = user_id
+                    user = current_user
                     if user:
-                        u_id = str(user.id)
                         itype = comm_intent.get("type")
                         if itype == "check_email":
                             acc_label = comm_intent.get("account_label")
@@ -580,15 +585,31 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
         # Use the SAME rich persona prompt as text chat so the voice/wake Raghvi is the
         # exact same warm companion who knows her identity (father Vishal, never an "AI"),
         # instead of a separate, formal, identity-less bot.
-        from app.db.session import engine as _persona_engine
         from app.services.ai.prompt import build_system_prompt
+        from app.services.memory.retrieval import get_retriever
+        from app.services.memory.service import MemoryService
+        from app.services.task_service import TaskService
 
         try:
-            async with AsyncSession(_persona_engine) as _persona_sess:
-                system_prompt = await build_system_prompt(
-                    session=_persona_sess,
-                    communication_context=comm_context,
-                )
+            # Load THIS user's relevant memories + active tasks (parity with /chat/send)
+            # so Raghvi stays personal and in-character instead of generic.
+            retriever = get_retriever(top_k=9)
+            relevant_memories = await retriever.retrieve(
+                user_id=user_id,
+                query=msg,
+                session=session,
+            )
+            for _memory in relevant_memories:
+                if _memory.is_encrypted:
+                    _memory.content = MemoryService.readable_content(_memory)
+                    session.expunge(_memory)
+            active_tasks = await TaskService.get_active_tasks(user_id=user_id, session=session)
+            system_prompt = await build_system_prompt(
+                user_memories=relevant_memories,
+                session=session,
+                user_tasks=active_tasks,
+                communication_context=comm_context,
+            )
         except Exception as e:
             logger.warning(f"Falling back to basic voice persona prompt: {e}")
             system_prompt = (
@@ -600,7 +621,16 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
             if comm_context:
                 system_prompt += f"\n\nContext to mention warmly:\n{comm_context}"
 
-    messages = list(request.history)
+    # Build the LLM context. For a real chat turn, use the user's persisted conversation
+    # history (so it survives app restarts) and remember the conversation to persist this
+    # turn below. Translate mode is stateless and keeps the client-supplied history.
+    conversation = None
+    if request.mode != "translate":
+        conversation = await ChatService.get_or_create_conversation(current_user.id, session)
+        recent = await ChatService.get_recent_messages(conversation.id, limit=10, session=session)
+        messages = [{"role": m["role"], "content": m["content"]} for m in recent]
+    else:
+        messages = list(request.history)
     messages.append({"role": "user", "content": msg})
 
     try:
@@ -625,6 +655,22 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
     else:
         spoken_source = reply_text
 
+    # Persist this turn so it appears in /chat/history and future turns have context
+    # (parity with POST /chat/send). Translate mode stays stateless.
+    if request.mode != "translate" and conversation is not None:
+        session.add(
+            Message(conversation_id=conversation.id, role="user", content=msg, tokens_used=None)
+        )
+        session.add(
+            Message(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=reply_text,
+                tokens_used=None,
+            )
+        )
+        await session.commit()
+
     cleaned_speech_text = clean_text_for_speech(spoken_source, is_hindi=True)
 
     audio_base64 = None
@@ -648,16 +694,8 @@ async def live_gemini_voice(request: LiveGeminiVoiceRequest) -> dict:
 
     user_voice_prefs: dict = {}
     try:
-        from sqlalchemy import select
-        from sqlalchemy.ext.asyncio import AsyncSession
-
-        from app.db.session import engine
-        from app.models.user import User
-
-        async with AsyncSession(engine) as db_sess:
-            active_u = await db_sess.scalar(select(User))
-            if active_u and active_u.preferences:
-                user_voice_prefs = active_u.preferences.get("voice_settings", {})
+        if current_user.preferences:
+            user_voice_prefs = current_user.preferences.get("voice_settings", {})
     except Exception as e:
         logger.debug(f"Could not load voice preferences: {e}")
 
