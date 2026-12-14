@@ -14,6 +14,7 @@ from httpx import AsyncClient
 
 import app.services.ai.providers.gemini as gemini_module
 import app.services.voice.voice_adapter_builder as voice_builder
+from app.services.subscription_service import SubscriptionService
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,10 +25,19 @@ class _StubVoiceResponse:
 
 
 class _StubVoiceAdapter:
-    """Stands in for the edge_tts-first fallback adapter (no network, deterministic)."""
+    """Stands in for the tier voice adapter (no network, deterministic)."""
 
     async def synthesize_speech(self, request):
         return _StubVoiceResponse()
+
+
+def _premium_stub(value: bool):
+    """Build an async replacement for SubscriptionService.is_premium_user."""
+
+    async def _stub(user_id, session):
+        return value
+
+    return _stub
 
 
 class _StubGeminiAdapter:
@@ -128,12 +138,14 @@ class TestLiveGeminiVoiceBehaviour:
         assert ("user", "remember I like chai") in roles
         assert ("assistant", "Hey! I'm Raghavi.") in roles
 
-    async def test_falls_back_to_edge_tts_when_no_sidecar(
+    async def test_free_user_gets_edge_tts_voice(
         self, client: AsyncClient, auth_headers: dict, monkeypatch
     ):
-        """No IndicF5 sidecar configured -> synthesize via the server-side voice adapter
-        (edge_tts) so Raghvi still returns audio instead of forcing robotic on-device TTS."""
-        monkeypatch.setattr(voice_builder, "get_voice_adapter", lambda: _StubVoiceAdapter())
+        """No sidecar + free user -> synthesize via the free (edge_tts) voice."""
+        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(False))
+        monkeypatch.setattr(
+            voice_builder, "build_tiered_voice_adapter", lambda is_premium: _StubVoiceAdapter()
+        )
         resp = await client.post(
             "/chat/live-gemini-voice",
             json={"message": "hello"},
@@ -141,9 +153,29 @@ class TestLiveGeminiVoiceBehaviour:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["audio_base64"] is not None
         assert base64.b64decode(data["audio_base64"]) == b"FAKE_EDGE_TTS_AUDIO"
         assert data["provider"] == "Raghvi Voice"
+
+    async def test_paid_user_gets_premium_voice(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
+    ):
+        """A paid/subscribed user is routed to the premium voice (is_premium=True)."""
+        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(True))
+        captured = {}
+
+        def _adapter(is_premium):
+            captured["is_premium"] = is_premium
+            return _StubVoiceAdapter()
+
+        monkeypatch.setattr(voice_builder, "build_tiered_voice_adapter", _adapter)
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "hello"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert captured["is_premium"] is True
+        assert resp.json()["provider"] == "Raghvi Voice (Premium)"
 
     async def test_translate_mode_skips_voice_fallback(
         self, client: AsyncClient, auth_headers: dict, monkeypatch
@@ -151,11 +183,12 @@ class TestLiveGeminiVoiceBehaviour:
         """Translate mode is text transliteration only — it must not invoke TTS fallback."""
         called = {"hit": False}
 
-        def _should_not_run():
+        def _should_not_run(is_premium):
             called["hit"] = True
             return _StubVoiceAdapter()
 
-        monkeypatch.setattr(voice_builder, "get_voice_adapter", _should_not_run)
+        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(False))
+        monkeypatch.setattr(voice_builder, "build_tiered_voice_adapter", _should_not_run)
         resp = await client.post(
             "/chat/live-gemini-voice",
             json={"message": "kaise ho", "mode": "translate"},

@@ -695,24 +695,30 @@ async def live_gemini_voice(
             logger.warning(f"Voice synthesis via sidecar failed: {e}")
 
     # Fallback: if the IndicF5 cloned-voice sidecar is unavailable or failed, synthesize with
-    # the server-side voice adapter (edge_tts first — free, no GPU, Hindi-capable) so Raghvi
-    # still speaks in a natural voice instead of dropping all the way to robotic on-device TTS.
+    # the server-side voice adapter so Raghvi still speaks naturally instead of dropping to
+    # robotic on-device TTS. Paid/subscribed users get the premium ElevenLabs cloned voice;
+    # free users get edge_tts (free, no GPU).
     if audio_base64 is None and request.mode != "translate" and cleaned_speech_text.strip():
         try:
+            from app.services.subscription_service import SubscriptionService
             from app.services.voice.providers.base import VoiceSynthesisRequest
-            from app.services.voice.voice_adapter_builder import get_voice_adapter
+            from app.services.voice.voice_adapter_builder import (
+                build_tiered_voice_adapter,
+                voice_id_for_tier,
+            )
 
-            voice_adapter = get_voice_adapter()
+            is_premium = await SubscriptionService.is_premium_user(user_id, session)
+            voice_adapter = build_tiered_voice_adapter(is_premium)
             synthesis_request = VoiceSynthesisRequest(
                 text=cleaned_speech_text,
-                voice_id="hi-IN-SwaraNeural",
+                voice_id=voice_id_for_tier(is_premium),
                 language="hi",
                 speed=request.speed,
             )
             audio_response = await voice_adapter.synthesize_speech(synthesis_request)
             if audio_response and audio_response.audio_data:
                 audio_base64 = base64.b64encode(audio_response.audio_data).decode("utf-8")
-                synthesized_via = "edge_tts"
+                synthesized_via = "elevenlabs" if is_premium else "edge_tts"
         except Exception as e:
             logger.warning(f"Voice adapter fallback synthesis failed: {e}")
 
@@ -725,7 +731,9 @@ async def live_gemini_voice(
 
     custom_voice = user_voice_prefs.get("custom_voice_name")
     is_custom = user_voice_prefs.get("selected_voice_id") == "custom"
-    if synthesized_via == "edge_tts":
+    if synthesized_via == "elevenlabs":
+        provider_label = "Raghvi Voice (Premium)"
+    elif synthesized_via == "edge_tts":
         provider_label = "Raghvi Voice"
     elif is_custom and custom_voice:
         provider_label = f"IndicF5 Cloned Voice ({custom_voice})"

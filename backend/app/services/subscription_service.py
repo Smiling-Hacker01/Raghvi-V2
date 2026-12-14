@@ -50,6 +50,16 @@ class SubscriptionService:
         )
 
     @staticmethod
+    async def is_premium_user(user_id: str, session: AsyncSession) -> bool:
+        """True if the user has an active paid subscription (any plan other than free).
+
+        Used to gate premium features such as the ElevenLabs cloned voice; users without
+        a paid plan fall back to the free voice (edge_tts).
+        """
+        subscription = await SubscriptionService.get_user_subscription(user_id, session)
+        return subscription is not None and subscription.plan_id not in (None, "", "free")
+
+    @staticmethod
     async def create_subscription(
         user_id: str,
         plan_id: str,
