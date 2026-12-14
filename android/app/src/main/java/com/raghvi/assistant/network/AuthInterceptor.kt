@@ -1,14 +1,49 @@
 package com.raghvi.assistant.network
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Interceptor
 import okhttp3.Response
+
+/** What to do once we hold the refresh lock after a 401. */
+internal enum class RefreshAction {
+    /** Another request already refreshed while we waited — reuse the new token, don't refresh. */
+    REUSE_CURRENT,
+
+    /** We are the first to react to this 401 — perform the network refresh. */
+    REFRESH,
+}
+
+/**
+ * Single-flight coordinator for token refresh.
+ *
+ * The backend ROTATES refresh tokens (`/auth/refresh` revokes the one it was given), so if
+ * several requests 401 at once and each refreshes with the same stored refresh token, only
+ * the first succeeds — the rest present an already-revoked token, fail, and would wipe the
+ * freshly-saved session. We prevent that by serializing refreshes with a mutex and letting
+ * every request that wakes up after the winner simply reuse the new access token.
+ */
+internal object RefreshCoordinator {
+    /**
+     * @param attachedToken the access token this request sent (and got a 401 for)
+     * @param currentToken  the access token stored right now, after acquiring the lock
+     */
+    fun decide(attachedToken: String?, currentToken: String?): RefreshAction {
+        val rotated = !currentToken.isNullOrBlank() && currentToken != attachedToken
+        return if (rotated) RefreshAction.REUSE_CURRENT else RefreshAction.REFRESH
+    }
+}
 
 class AuthInterceptor(
     private val tokenStore: AuthTokenStore,
     private val refreshApi: Lazy<RaghviApiService>,
     private val onAuthenticationRequired: () -> Unit = {}
 ) : Interceptor {
+
+    // Serializes refreshes across concurrent requests so the rotating refresh token is used
+    // exactly once per rotation (see RefreshCoordinator).
+    private val refreshMutex = Mutex()
 
     // Unauthenticated endpoints: never attach a token and never run the refresh /
     // session-expired logic on their responses. Otherwise a leftover (stale) token
@@ -43,8 +78,9 @@ class AuthInterceptor(
             return response
         }
 
-        val refreshedTokens = refreshTokens()
-        if (refreshedTokens == null) {
+        val newAccessToken = obtainFreshAccessToken(attachedToken = accessToken)
+        if (newAccessToken == null) {
+            // A real refresh failure (expired/invalid refresh token) — the session is over.
             tokenStore.clearTokens()
             onAuthenticationRequired()
             return response
@@ -52,21 +88,36 @@ class AuthInterceptor(
 
         response.close()
         val retryRequest = originalRequest.newBuilder()
-            .header("Authorization", "Bearer ${refreshedTokens.access_token}")
+            .header("Authorization", "Bearer $newAccessToken")
             .build()
         return chain.proceed(retryRequest)
     }
 
-    private fun refreshTokens(): AuthTokens? {
-        val refreshToken = tokenStore.getRefreshToken() ?: return null
-        return runBlocking {
-            try {
-                val tokens = refreshApi.value.refresh(RefreshRequest(refreshToken))
-                tokenStore.saveTokens(tokens.access_token, tokens.refresh_token)
-                tokens
-            } catch (_: Exception) {
-                null
+    /**
+     * Returns a usable access token after a 401, or null if the session cannot be refreshed.
+     *
+     * Only one request at a time runs the actual network refresh; any request that arrives
+     * after the token was already rotated reuses the new token instead of refreshing again
+     * (which, with rotation, would fail and wipe the session).
+     */
+    private fun obtainFreshAccessToken(attachedToken: String): String? = runBlocking {
+        refreshMutex.withLock {
+            val current = tokenStore.getAccessToken()
+            when (RefreshCoordinator.decide(attachedToken = attachedToken, currentToken = current)) {
+                RefreshAction.REUSE_CURRENT -> current
+                RefreshAction.REFRESH -> refreshTokens()?.access_token
             }
+        }
+    }
+
+    private suspend fun refreshTokens(): AuthTokens? {
+        val refreshToken = tokenStore.getRefreshToken() ?: return null
+        return try {
+            val tokens = refreshApi.value.refresh(RefreshRequest(refreshToken))
+            tokenStore.saveTokens(tokens.access_token, tokens.refresh_token)
+            tokens
+        } catch (_: Exception) {
+            null
         }
     }
 }
