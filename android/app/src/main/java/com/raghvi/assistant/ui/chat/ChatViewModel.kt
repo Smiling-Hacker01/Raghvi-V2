@@ -152,7 +152,12 @@ class ChatViewModel : ViewModel() {
                         if (!liveResponse.audio_base64.isNullOrBlank()) {
                             AudioPlayer.playBase64(context, assistantMsg.id, liveResponse.audio_base64)
                         } else {
-                            RaghviTts.speak(context, liveResponse.assistant_message)
+                            // Speak the backend's cleaned spoken text (Devanagari, no emoji/
+                            // markdown) when available; fall back to the display text otherwise
+                            // (RaghviTts strips emoji/markdown either way).
+                            val spoken = liveResponse.hindi_text?.takeIf { it.isNotBlank() }
+                                ?: liveResponse.assistant_message
+                            RaghviTts.speak(context, spoken)
                         }
                     }
 
