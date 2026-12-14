@@ -33,6 +33,12 @@ class SubscriptionPlan(Base):
     priority_support = Column(Boolean, nullable=False, default=False)
     family_sharing_slots = Column(Integer, nullable=False, default=0)
 
+    # Google Play Billing. The Play Console is the source of truth for the price shown
+    # to users (localized by region); these fields map a verified Play purchase to this
+    # plan's entitlements and record the intended INR price for admin/display reference.
+    play_product_id = Column(String(100), nullable=True)
+    price_inr = Column(Float, nullable=True)
+
     # Metadata
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=get_utc_now)
