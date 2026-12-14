@@ -128,7 +128,10 @@ async def upgrade_subscription(
         plan = await SubscriptionService.get_subscription_plan(request.plan_id, session)
         if not plan or not plan.is_active:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found")
-        if plan.price_usd <= 0:
+        is_paid_plan = plan.id != "free" and (
+            (plan.price_usd or 0) > 0 or (getattr(plan, "price_inr", 0) or 0) > 0
+        )
+        if not is_paid_plan:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="The free plan does not require checkout",
@@ -152,9 +155,17 @@ async def upgrade_subscription(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Unsupported billing cycle for checkout",
             )
-        amount_cents = int(
-            (Decimal(str(plan.price_usd)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        )
+        # Stripe needs a server-calculated amount in the smallest currency unit.
+        # Razorpay/Google Play take the price from the provider-side plan/product,
+        # so the amount is left unset for them.
+        amount_cents: int | None = None
+        currency = "usd"
+        if plan.price_usd and plan.price_usd > 0:
+            amount_cents = int(
+                (Decimal(str(plan.price_usd)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+        elif getattr(plan, "price_inr", 0):
+            currency = "inr"
         provider = get_payment_provider()
         result = await provider.create_checkout_session(
             ProviderCheckoutSessionRequest(
@@ -165,6 +176,7 @@ async def upgrade_subscription(
                 customer_email=current_user.email,
                 metadata=request.metadata or {},
                 amount_cents=amount_cents,
+                currency=currency,
                 billing_cycle=billing_cycle,
                 plan_name=plan.name,
             )

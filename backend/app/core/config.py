@@ -146,7 +146,23 @@ class Settings(BaseSettings):
     stripe_publishable_key: str = ""
     stripe_webhook_secret: str = ""
 
-    # Payment adapter configuration
+    # Razorpay configuration (interim/sideload billing, India — UPI/cards/netbanking)
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+    # Maps our plan_id -> Razorpay plan_id (created in the Razorpay dashboard), e.g.
+    # {"premium_monthly": "plan_XXXX", "premium_annual": "plan_YYYY"}.
+    razorpay_plan_ids: dict[str, str] = Field(default_factory=dict)
+
+    # Google Play Billing configuration (Play Store launch — digital subscriptions)
+    google_play_package_name: str = ""
+    # Service-account JSON (Google Play Developer API) as a string, or a file path.
+    google_play_service_account_json: str = ""
+    # Maps our plan_id -> Play product/subscription id, e.g.
+    # {"premium_monthly": "raghvi_premium_monthly", "premium_annual": "raghvi_premium_annual"}.
+    google_play_product_ids: dict[str, str] = Field(default_factory=dict)
+
+    # Payment adapter configuration. Options: "stripe", "razorpay", "google_play".
     payment_provider: str = "stripe"
     payment_provider_config: dict[str, Any] = Field(default_factory=dict)
 

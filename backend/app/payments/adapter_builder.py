@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from app.core.config import get_settings
 from app.payments.base import PaymentProvider, PaymentProviderConfig
+from app.payments.providers.razorpay_provider import RazorpayProvider
 from app.payments.providers.stripe_provider import StripeProvider
 
 ProviderFactory = Callable[[PaymentProviderConfig], PaymentProvider]
@@ -12,7 +13,10 @@ ProviderFactory = Callable[[PaymentProviderConfig], PaymentProvider]
 class PaymentAdapterBuilder:
     """Registry-backed builder for payment provider plugins."""
 
-    _factories: dict[str, ProviderFactory] = {"stripe": StripeProvider}
+    _factories: dict[str, ProviderFactory] = {
+        "stripe": StripeProvider,
+        "razorpay": RazorpayProvider,
+    }
 
     @classmethod
     def register_provider(cls, name: str, factory: ProviderFactory) -> None:
@@ -43,6 +47,17 @@ class PaymentAdapterBuilder:
                 extra={
                     **settings.payment_provider_config,
                     "default_plan_id": "pro",
+                },
+            )
+        elif name == "razorpay":
+            config = PaymentProviderConfig(
+                name=name,
+                api_key=settings.razorpay_key_id,
+                webhook_secret=settings.razorpay_webhook_secret,
+                extra={
+                    **settings.payment_provider_config,
+                    "key_secret": settings.razorpay_key_secret,
+                    "plan_ids": settings.razorpay_plan_ids,
                 },
             )
         else:
