@@ -5,6 +5,7 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -413,6 +414,185 @@ class LiveGeminiVoiceRequest(BaseModel):
     speed: float = 1.0
 
 
+async def _resolve_comm_context(
+    msg: str,
+    user_id: str,
+    current_user: User,
+    session: AsyncSession,
+) -> tuple[str | None, dict | None]:
+    """Detect an email/WhatsApp/meeting intent in the message and gather context.
+
+    Returns (communication_context, action_proposal_dict); (None, None) when the
+    message is not a communication command or the lookup fails.
+    """
+    from app.services.communication_service import CommunicationService
+
+    comm_intent = CommunicationService.parse_communication_intent(msg)
+    if not comm_intent:
+        return None, None
+
+    comm_context: str | None = None
+    action_proposal_dict: dict | None = None
+    db_sess = session
+    u_id = user_id
+    try:
+        itype = comm_intent.get("type")
+        if itype == "check_email":
+            acc_label = comm_intent.get("account_label")
+            emails = await CommunicationService.get_emails(
+                user_id=u_id,
+                sender_query=comm_intent.get("sender"),
+                account_label_query=acc_label,
+                unread_only=comm_intent.get("unread_only", False),
+                limit=4,
+                session=db_sess,
+            )
+            if emails:
+                summary_items = [f"From: {e.sender_name}, Subject: '{e.subject}'" for e in emails]
+                comm_context = f"User has {len(emails)} emails:\n" + "\n".join(summary_items)
+            else:
+                comm_context = "No new or unread emails found."
+
+        elif itype == "reply_email":
+            emails = await CommunicationService.get_emails(user_id=u_id, limit=1, session=db_sess)
+            if emails:
+                target = emails[0]
+                thread = await CommunicationService.get_email_thread(
+                    user_id=u_id, email_id=target.id, session=db_sess
+                )
+                draft = CommunicationService.draft_human_email_reply(
+                    target_email=target,
+                    thread=thread,
+                    user_instructions=comm_intent.get("query"),
+                )
+                comm_context = f"Prepared email reply to {target.sender_name}: '{draft}'"
+                action_proposal_dict = {
+                    "action_type": "draft_email",
+                    "parameters": {
+                        "recipient": target.sender,
+                        "subject": f"Re: {target.subject}",
+                        "body": draft,
+                    },
+                    "description": f"Reply to {target.sender_name}",
+                }
+
+        elif itype == "check_whatsapp":
+            sender = comm_intent.get("sender")
+            msgs = await CommunicationService.get_whatsapp_messages(
+                user_id=u_id, sender_name=sender, limit=4, session=db_sess
+            )
+            if msgs:
+                m_list = [f"{m.sender_name}: '{m.body}'" for m in msgs]
+                comm_context = "Recent WhatsApp messages:\n" + "\n".join(m_list)
+            else:
+                comm_context = f"No new WhatsApp messages from {sender or 'contacts'}."
+
+        elif itype == "reply_whatsapp":
+            sender = comm_intent.get("sender") or "Contact"
+            msgs = await CommunicationService.get_whatsapp_messages(
+                user_id=u_id, sender_name=sender, limit=5, session=db_sess
+            )
+            fallback_reply = comm_intent.get("instructions") or "Haan main pahuch raha hoon."
+            draft = (
+                CommunicationService.draft_human_whatsapp_reply(
+                    recent_messages=msgs,
+                    user_instructions=comm_intent.get("instructions"),
+                )
+                if msgs
+                else fallback_reply
+            )
+            recipient = msgs[0].sender if msgs else sender
+            comm_context = f"Drafted WhatsApp reply to {sender}: '{draft}'"
+            action_proposal_dict = {
+                "action_type": "send_whatsapp_message",
+                "parameters": {
+                    "recipient": recipient,
+                    "message": draft,
+                },
+                "description": f"Send WhatsApp message to {sender}",
+            }
+
+        elif itype == "schedule_meeting":
+            proposal = await CommunicationService.schedule_meeting_action(
+                user_id=u_id,
+                title=comm_intent.get("title", "Meeting with Raghvi"),
+                date=comm_intent.get("date", "tomorrow"),
+                start_time=comm_intent.get("time", "11:00 AM"),
+                attendees=comm_intent.get("attendees", []),
+                session=db_sess,
+            )
+            params = proposal.parameters or {}
+            meet_link = params.get("meet_link")
+            comm_context = f"Scheduled Google Meet: '{proposal.description}' with link {meet_link}."
+            action_proposal_dict = {
+                "proposal_id": str(proposal.id),
+                "action_type": "schedule_meeting",
+                "parameters": params,
+                "description": proposal.description,
+                "meet_link": meet_link,
+            }
+    except Exception as e:
+        logger.warning(f"Error checking communication context in live voice: {e}")
+
+    return comm_context, action_proposal_dict
+
+
+async def _build_live_system_prompt(
+    mode: str,
+    msg: str,
+    user_id: str,
+    comm_context: str | None,
+    session: AsyncSession,
+) -> str:
+    """Assemble the system prompt for a live voice turn (persona, or translate mode)."""
+    if mode == "translate":
+        return (
+            "You are an expert Hindi translator and transliterator. "
+            "Convert the user's input into natural Hindi in pure Devanagari script (देवनागरी). "
+            "Return ONLY the Devanagari Hindi text with no English words, quotes, or markdown."
+        )
+
+    # Use the SAME rich persona prompt as text chat so the voice/wake Raghvi is the
+    # exact same warm companion who knows her identity (father Vishal, never an "AI"),
+    # instead of a separate, formal, identity-less bot.
+    from app.services.ai.prompt import build_system_prompt
+    from app.services.memory.retrieval import get_retriever
+    from app.services.memory.service import MemoryService
+    from app.services.task_service import TaskService
+
+    try:
+        # Load THIS user's relevant memories + active tasks (parity with /chat/send)
+        # so Raghvi stays personal and in-character instead of generic.
+        retriever = get_retriever(top_k=9)
+        relevant_memories = await retriever.retrieve(
+            user_id=user_id,
+            query=msg,
+            session=session,
+        )
+        for _memory in relevant_memories:
+            if _memory.is_encrypted:
+                _memory.content = MemoryService.readable_content(_memory)
+                session.expunge(_memory)
+        active_tasks = await TaskService.get_active_tasks(user_id=user_id, session=session)
+        return await build_system_prompt(
+            user_memories=relevant_memories,
+            session=session,
+            user_tasks=active_tasks,
+            communication_context=comm_context,
+        )
+    except Exception as e:
+        logger.warning(f"Falling back to basic voice persona prompt: {e}")
+        system_prompt = (
+            "You are Raghavi — the user's warm, caring best friend and companion, "
+            "never an AI or assistant. Your father Vishal created you. Reply casually and "
+            "warmly in 1-2 short sentences, in natural Devanagari Hindi (देवनागरी), like a "
+            "close friend — not formal. Use <emotion>, <voice_text> and <chat_text> tags."
+        )
+        if comm_context:
+            system_prompt += f"\n\nContext to mention warmly:\n{comm_context}"
+        return system_prompt
+
+
 @router.post("/live-gemini-voice")
 async def live_gemini_voice(
     request: LiveGeminiVoiceRequest,
@@ -448,178 +628,16 @@ async def live_gemini_voice(
 
     adapter = GeminiAdapter()
 
-    comm_context = None
-    action_proposal_dict = None
-
     if request.mode != "translate":
-        from app.services.communication_service import CommunicationService
-
-        comm_intent = CommunicationService.parse_communication_intent(msg)
-        if comm_intent:
-            try:
-                if current_user:
-                    db_sess = session
-                    u_id = user_id
-                    user = current_user
-                    if user:
-                        itype = comm_intent.get("type")
-                        if itype == "check_email":
-                            acc_label = comm_intent.get("account_label")
-                            emails = await CommunicationService.get_emails(
-                                user_id=u_id,
-                                sender_query=comm_intent.get("sender"),
-                                account_label_query=acc_label,
-                                unread_only=comm_intent.get("unread_only", False),
-                                limit=4,
-                                session=db_sess,
-                            )
-                            if emails:
-                                summary_items = [
-                                    f"From: {e.sender_name}, Subject: '{e.subject}'" for e in emails
-                                ]
-                                comm_context = f"User has {len(emails)} emails:\n" + "\n".join(
-                                    summary_items
-                                )
-                            else:
-                                comm_context = "No new or unread emails found."
-
-                        elif itype == "reply_email":
-                            emails = await CommunicationService.get_emails(
-                                user_id=u_id, limit=1, session=db_sess
-                            )
-                            if emails:
-                                target = emails[0]
-                                thread = await CommunicationService.get_email_thread(
-                                    user_id=u_id, email_id=target.id, session=db_sess
-                                )
-                                draft = CommunicationService.draft_human_email_reply(
-                                    target_email=target,
-                                    thread=thread,
-                                    user_instructions=comm_intent.get("query"),
-                                )
-                                comm_context = (
-                                    f"Prepared email reply to {target.sender_name}: '{draft}'"
-                                )
-                                action_proposal_dict = {
-                                    "action_type": "draft_email",
-                                    "parameters": {
-                                        "recipient": target.sender,
-                                        "subject": f"Re: {target.subject}",
-                                        "body": draft,
-                                    },
-                                    "description": f"Reply to {target.sender_name}",
-                                }
-
-                        elif itype == "check_whatsapp":
-                            sender = comm_intent.get("sender")
-                            msgs = await CommunicationService.get_whatsapp_messages(
-                                user_id=u_id, sender_name=sender, limit=4, session=db_sess
-                            )
-                            if msgs:
-                                m_list = [f"{m.sender_name}: '{m.body}'" for m in msgs]
-                                comm_context = "Recent WhatsApp messages:\n" + "\n".join(m_list)
-                            else:
-                                comm_context = (
-                                    f"No new WhatsApp messages from {sender or 'contacts'}."
-                                )
-
-                        elif itype == "reply_whatsapp":
-                            sender = comm_intent.get("sender") or "Contact"
-                            msgs = await CommunicationService.get_whatsapp_messages(
-                                user_id=u_id, sender_name=sender, limit=5, session=db_sess
-                            )
-                            fallback_reply = (
-                                comm_intent.get("instructions") or "Haan main pahuch raha hoon."
-                            )
-                            draft = (
-                                CommunicationService.draft_human_whatsapp_reply(
-                                    recent_messages=msgs,
-                                    user_instructions=comm_intent.get("instructions"),
-                                )
-                                if msgs
-                                else fallback_reply
-                            )
-                            recipient = msgs[0].sender if msgs else sender
-                            comm_context = f"Drafted WhatsApp reply to {sender}: '{draft}'"
-                            action_proposal_dict = {
-                                "action_type": "send_whatsapp_message",
-                                "parameters": {
-                                    "recipient": recipient,
-                                    "message": draft,
-                                },
-                                "description": f"Send WhatsApp message to {sender}",
-                            }
-
-                        elif itype == "schedule_meeting":
-                            proposal = await CommunicationService.schedule_meeting_action(
-                                user_id=u_id,
-                                title=comm_intent.get("title", "Meeting with Raghvi"),
-                                date=comm_intent.get("date", "tomorrow"),
-                                start_time=comm_intent.get("time", "11:00 AM"),
-                                attendees=comm_intent.get("attendees", []),
-                                session=db_sess,
-                            )
-                            params = proposal.parameters or {}
-                            meet_link = params.get("meet_link")
-                            comm_context = (
-                                f"Scheduled Google Meet: '{proposal.description}' "
-                                f"with link {meet_link}."
-                            )
-                            action_proposal_dict = {
-                                "proposal_id": str(proposal.id),
-                                "action_type": "schedule_meeting",
-                                "parameters": params,
-                                "description": proposal.description,
-                                "meet_link": meet_link,
-                            }
-            except Exception as e:
-                logger.warning(f"Error checking communication context in live voice: {e}")
-
-    if request.mode == "translate":
-        system_prompt = (
-            "You are an expert Hindi translator and transliterator. "
-            "Convert the user's input into natural Hindi in pure Devanagari script (देवनागरी). "
-            "Return ONLY the Devanagari Hindi text with no English words, quotes, or markdown."
+        comm_context, action_proposal_dict = await _resolve_comm_context(
+            msg, user_id, current_user, session
         )
     else:
-        # Use the SAME rich persona prompt as text chat so the voice/wake Raghvi is the
-        # exact same warm companion who knows her identity (father Vishal, never an "AI"),
-        # instead of a separate, formal, identity-less bot.
-        from app.services.ai.prompt import build_system_prompt
-        from app.services.memory.retrieval import get_retriever
-        from app.services.memory.service import MemoryService
-        from app.services.task_service import TaskService
+        comm_context, action_proposal_dict = None, None
 
-        try:
-            # Load THIS user's relevant memories + active tasks (parity with /chat/send)
-            # so Raghvi stays personal and in-character instead of generic.
-            retriever = get_retriever(top_k=9)
-            relevant_memories = await retriever.retrieve(
-                user_id=user_id,
-                query=msg,
-                session=session,
-            )
-            for _memory in relevant_memories:
-                if _memory.is_encrypted:
-                    _memory.content = MemoryService.readable_content(_memory)
-                    session.expunge(_memory)
-            active_tasks = await TaskService.get_active_tasks(user_id=user_id, session=session)
-            system_prompt = await build_system_prompt(
-                user_memories=relevant_memories,
-                session=session,
-                user_tasks=active_tasks,
-                communication_context=comm_context,
-            )
-        except Exception as e:
-            logger.warning(f"Falling back to basic voice persona prompt: {e}")
-            system_prompt = (
-                "You are Raghavi — the user's warm, caring best friend and companion, "
-                "never an AI or assistant. Your father Vishal created you. Reply casually and "
-                "warmly in 1-2 short sentences, in natural Devanagari Hindi (देवनागरी), like a "
-                "close friend — not formal. Use <emotion>, <voice_text> and <chat_text> tags."
-            )
-            if comm_context:
-                system_prompt += f"\n\nContext to mention warmly:\n{comm_context}"
+    system_prompt = await _build_live_system_prompt(
+        request.mode, msg, user_id, comm_context, session
+    )
 
     # Build the LLM context. For a real chat turn, use the user's persisted conversation
     # history (so it survives app restarts) and remember the conversation to persist this
@@ -750,3 +768,184 @@ async def live_gemini_voice(
         "provider": provider_label,
         "action_proposal": action_proposal_dict,
     }
+
+
+@router.post("/live-gemini-voice/stream")
+async def live_gemini_voice_stream(
+    request: LiveGeminiVoiceRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> StreamingResponse:
+    """Streaming version of live voice: Raghvi speaks as her reply loads.
+
+    Server-Sent Events are emitted as the Gemini reply streams in. Each complete
+    spoken sentence is synthesized to audio and pushed immediately, so the client
+    can start playing the first sentence long before the full reply is ready.
+
+    Events (``event:`` / JSON ``data:``):
+      - ``meta``  {"user_message"}
+      - ``audio`` {"seq", "text", "audio_base64"|null, "provider"} — one per sentence
+      - ``done``  {"assistant_message", "hindi_text", "action_proposal", "provider"}
+      - ``error`` {"detail"}
+    """
+    import base64
+    import json
+
+    from app.services.ai.providers.gemini import GeminiAdapter
+    from app.services.subscription_service import SubscriptionService
+    from app.services.voice.providers.base import VoiceSynthesisRequest
+    from app.services.voice.spoken_stream import SpokenSentenceStreamer
+    from app.services.voice.text_normalizer import clean_text_for_speech
+    from app.services.voice.voice_adapter_builder import (
+        build_tiered_voice_adapter,
+        voice_id_for_tier,
+    )
+
+    msg = request.message.strip()
+    if not msg:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Message cannot be empty",
+        )
+
+    user_id = str(current_user.id)
+    is_translate = request.mode == "translate"
+
+    # Resolve context + prompt up front so any failure is a normal HTTP error
+    # (not a half-open event stream).
+    if not is_translate:
+        comm_context, action_proposal_dict = await _resolve_comm_context(
+            msg, user_id, current_user, session
+        )
+    else:
+        comm_context, action_proposal_dict = None, None
+    system_prompt = await _build_live_system_prompt(
+        request.mode, msg, user_id, comm_context, session
+    )
+
+    conversation = None
+    if not is_translate:
+        conversation = await ChatService.get_or_create_conversation(current_user.id, session)
+        recent = await ChatService.get_recent_messages(conversation.id, limit=10, session=session)
+        messages = [{"role": m["role"], "content": m["content"]} for m in recent]
+    else:
+        messages = list(request.history)
+    messages.append({"role": "user", "content": msg})
+
+    # Decide the voice tier once; reuse the same adapter for every sentence.
+    is_premium = await SubscriptionService.has_premium_access(current_user, session)
+    voice_adapter = build_tiered_voice_adapter(is_premium)
+    voice_id = voice_id_for_tier(is_premium)
+    provider_label = "Raghvi Voice (Premium)" if is_premium else "Raghvi Voice"
+
+    adapter = GeminiAdapter()
+
+    def _sse(event: str, payload: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def event_generator():
+        yield _sse("meta", {"user_message": msg})
+
+        streamer = SpokenSentenceStreamer(use_tags=not is_translate)
+        seq = 0
+
+        async def speak(sentence: str):
+            nonlocal seq
+            cleaned = clean_text_for_speech(sentence, is_hindi=True)
+            if not cleaned.strip():
+                return None
+            audio_b64 = None
+            try:
+                resp = await voice_adapter.synthesize_speech(
+                    VoiceSynthesisRequest(
+                        text=cleaned,
+                        voice_id=voice_id,
+                        language="hi",
+                        speed=request.speed,
+                    )
+                )
+                if resp and resp.audio_data:
+                    audio_b64 = base64.b64encode(resp.audio_data).decode("utf-8")
+            except Exception as e:
+                logger.warning(f"Streaming sentence synthesis failed: {e}")
+            event = _sse(
+                "audio",
+                {
+                    "seq": seq,
+                    "text": sentence,
+                    "audio_base64": audio_b64,
+                    "provider": provider_label,
+                },
+            )
+            seq += 1
+            return event
+
+        stream_failed = False
+        try:
+            async for delta in adapter.send_message_stream(
+                messages=messages,
+                system_prompt=system_prompt,
+                max_tokens=800,
+                temperature=0.7,
+            ):
+                for sentence in streamer.feed(delta):
+                    event = await speak(sentence)
+                    if event:
+                        yield event
+            for sentence in streamer.finalize():
+                event = await speak(sentence)
+                if event:
+                    yield event
+        except Exception as e:
+            logger.error(f"Live Gemini stream failed: {e}")
+            stream_failed = True
+
+        raw = streamer.raw
+        if stream_failed and not raw.strip():
+            # Nothing usable streamed — speak a warm fallback and finish.
+            fallback = "अरे यार! मैं राघवी हूँ... बोलो, क्या चल रहा है?"
+            event = await speak(fallback)
+            if event:
+                yield event
+            display_text = fallback
+            spoken_source = fallback
+        elif is_translate:
+            display_text = raw.strip()
+            spoken_source = raw.strip()
+        else:
+            flags = re.DOTALL | re.IGNORECASE
+            _voice = re.search(r"<voice_text>(.*?)</voice_text>", raw, flags)
+            _chat = re.search(r"<chat_text>(.*?)</chat_text>", raw, flags)
+            spoken_source = _voice.group(1).strip() if _voice else raw.strip()
+            display_text = _chat.group(1).strip() if _chat else spoken_source
+
+        # Persist the turn (parity with the non-streaming endpoint).
+        if not is_translate and conversation is not None and display_text:
+            session.add(
+                Message(conversation_id=conversation.id, role="user", content=msg, tokens_used=None)
+            )
+            session.add(
+                Message(
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    content=display_text,
+                    tokens_used=None,
+                )
+            )
+            await session.commit()
+
+        yield _sse(
+            "done",
+            {
+                "assistant_message": display_text,
+                "hindi_text": clean_text_for_speech(spoken_source, is_hindi=True),
+                "action_proposal": action_proposal_dict,
+                "provider": provider_label,
+            },
+        )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

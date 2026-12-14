@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from typing import Any
 
 from google.genai import Client
@@ -136,6 +137,49 @@ class GeminiAdapter(AIProviderAdapter):
         # All retries exhausted
         logger.error(f"Gemini API failed after {self.max_retries} attempts: {last_error}")
         raise last_error or Exception("Gemini API call failed")
+
+    def _build_conversation_text(self, messages: list[dict[str, str]], system_prompt: str) -> str:
+        """Flatten the system prompt + history into Gemini's single-prompt format."""
+        conversation_text = system_prompt + "\n\n"
+        for msg in messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            conversation_text += f"{role}: {content}\n"
+        conversation_text += "assistant: "
+        return conversation_text
+
+    async def send_message_stream(
+        self,
+        messages: list[dict[str, str]],
+        system_prompt: str,
+        max_tokens: int = 2000,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[str]:
+        """Stream Gemini's reply as incremental text deltas.
+
+        Yields each text fragment as the model produces it, so callers can start
+        speaking/displaying the reply before it is complete. Unlike send_message
+        this does not retry: a streaming turn that fails partway is surfaced to the
+        caller, which falls back to a spoken apology.
+        """
+        conversation_text = self._build_conversation_text(messages, system_prompt)
+        try:
+            stream = await self.client.aio.models.generate_content_stream(
+                model=self.model,
+                contents=conversation_text,
+                config=GenerateContentConfig(
+                    max_output_tokens=max_tokens,
+                    temperature=temperature,
+                    top_p=0.95,
+                ),
+            )
+            async for chunk in stream:
+                text = getattr(chunk, "text", None)
+                if text:
+                    yield text
+        except Exception as e:
+            logger.error(f"Gemini streaming failed: {e}")
+            raise
 
     def _call_gemini(self, prompt: str, max_tokens: int, temperature: float) -> str:
         """Synchronous wrapper for Gemini API call.
