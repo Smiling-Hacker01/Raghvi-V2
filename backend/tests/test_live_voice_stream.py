@@ -35,9 +35,7 @@ class _StreamGeminiAdapter:
     def __init__(self, *args, **kwargs):
         pass
 
-    async def send_message_stream(
-        self, messages, system_prompt, max_tokens=2000, temperature=0.7
-    ):
+    async def send_message_stream(self, messages, system_prompt, max_tokens=2000, temperature=0.7):
         for part in [
             "<emotion>happy</emotion><voice_text>",
             "नमस्ते! ",
