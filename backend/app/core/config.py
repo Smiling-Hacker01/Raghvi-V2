@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     # Maps our plan_id -> Play product/subscription id, e.g.
     # {"premium_monthly": "raghvi_premium_monthly", "premium_annual": "raghvi_premium_annual"}.
     google_play_product_ids: dict[str, str] = Field(default_factory=dict)
+    # Shared bearer token authenticating Pub/Sub RTDN push requests (optional).
+    google_play_rtdn_token: str = ""
 
     # Payment adapter configuration. Options: "stripe", "razorpay", "google_play".
     payment_provider: str = "stripe"

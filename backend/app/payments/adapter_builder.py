@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from app.core.config import get_settings
 from app.payments.base import PaymentProvider, PaymentProviderConfig
+from app.payments.providers.google_play_provider import GooglePlayProvider
 from app.payments.providers.razorpay_provider import RazorpayProvider
 from app.payments.providers.stripe_provider import StripeProvider
 
@@ -16,6 +17,7 @@ class PaymentAdapterBuilder:
     _factories: dict[str, ProviderFactory] = {
         "stripe": StripeProvider,
         "razorpay": RazorpayProvider,
+        "google_play": GooglePlayProvider,
     }
 
     @classmethod
@@ -58,6 +60,17 @@ class PaymentAdapterBuilder:
                     **settings.payment_provider_config,
                     "key_secret": settings.razorpay_key_secret,
                     "plan_ids": settings.razorpay_plan_ids,
+                },
+            )
+        elif name == "google_play":
+            config = PaymentProviderConfig(
+                name=name,
+                extra={
+                    **settings.payment_provider_config,
+                    "package_name": settings.google_play_package_name,
+                    "service_account_json": settings.google_play_service_account_json,
+                    "product_ids": settings.google_play_product_ids,
+                    "rtdn_token": settings.google_play_rtdn_token,
                 },
             )
         else:
