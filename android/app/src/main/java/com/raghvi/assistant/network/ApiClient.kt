@@ -82,4 +82,14 @@ object ApiClient {
 
     val healthApi: RaghviApiService by lazy { retrofit.create(RaghviApiService::class.java) }
     val authApi: RaghviApiService by lazy { retrofit.create(RaghviApiService::class.java) }
+
+    /**
+     * The authenticated OkHttp client (with token refresh), exposed for raw
+     * streaming calls such as the live-voice SSE endpoint, which Retrofit's
+     * suspend functions cannot model.
+     */
+    val streamingClient: OkHttpClient get() = authenticatedClient
+
+    /** Base URL for building raw streaming requests. */
+    fun baseUrl(): String = BuildConfig.BASE_URL
 }

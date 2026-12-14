@@ -246,7 +246,7 @@ async def get_subscription_stats(
 ) -> dict:
     """Get subscription statistics."""
     try:
-        stats = await SubscriptionService.get_subscription_stats(current_user.id, session)
+        stats = await SubscriptionService.get_subscription_stats(current_user, session)
         return stats
 
     except Exception as e:

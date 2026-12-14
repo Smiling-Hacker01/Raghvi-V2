@@ -20,7 +20,9 @@ object RaghviTts {
     private var pending: String? = null
 
     fun speak(context: Context, text: String) {
-        val clean = text.trim()
+        // Never speak emoji or markdown markers aloud — strip them first so the voice
+        // sounds like a person talking, not someone reading symbols.
+        val clean = SpeechText.clean(text)
         if (clean.isEmpty()) return
 
         val engine = tts

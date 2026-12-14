@@ -30,3 +30,27 @@ async def get_current_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def require_premium(
+    current_user: CurrentUser,
+    session: DbSession,
+) -> User:
+    """Dependency that allows the request only for users with premium access.
+
+    Premium access means an active paid subscription or an unexpired free trial.
+    Free users past their trial receive 402 Payment Required so the client can
+    prompt them to upgrade.
+    """
+    # Imported lazily to avoid a module-load import cycle with the service layer.
+    from app.services.subscription_service import SubscriptionService
+
+    if not await SubscriptionService.has_premium_access(current_user, session):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="This feature requires a premium plan. Your free trial has ended.",
+        )
+    return current_user
