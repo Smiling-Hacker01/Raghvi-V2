@@ -32,9 +32,13 @@ class _StubVoiceAdapter:
 
 
 def _premium_stub(value: bool):
-    """Build an async replacement for SubscriptionService.is_premium_user."""
+    """Build an async replacement for SubscriptionService.has_premium_access.
 
-    async def _stub(user_id, session):
+    Accepts any args so it stands in for both has_premium_access(user, session)
+    and is_premium_user(user_id, session).
+    """
+
+    async def _stub(*args, **kwargs):
         return value
 
     return _stub
@@ -141,8 +145,8 @@ class TestLiveGeminiVoiceBehaviour:
     async def test_free_user_gets_edge_tts_voice(
         self, client: AsyncClient, auth_headers: dict, monkeypatch
     ):
-        """No sidecar + free user -> synthesize via the free (edge_tts) voice."""
-        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(False))
+        """No sidecar + free user (trial over) -> synthesize via the free (edge_tts) voice."""
+        monkeypatch.setattr(SubscriptionService, "has_premium_access", _premium_stub(False))
         monkeypatch.setattr(
             voice_builder, "build_tiered_voice_adapter", lambda is_premium: _StubVoiceAdapter()
         )
@@ -159,8 +163,8 @@ class TestLiveGeminiVoiceBehaviour:
     async def test_paid_user_gets_premium_voice(
         self, client: AsyncClient, auth_headers: dict, monkeypatch
     ):
-        """A paid/subscribed user is routed to the premium voice (is_premium=True)."""
-        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(True))
+        """A paid/subscribed (or in-trial) user is routed to the premium voice."""
+        monkeypatch.setattr(SubscriptionService, "has_premium_access", _premium_stub(True))
         captured = {}
 
         def _adapter(is_premium):
@@ -187,7 +191,7 @@ class TestLiveGeminiVoiceBehaviour:
             called["hit"] = True
             return _StubVoiceAdapter()
 
-        monkeypatch.setattr(SubscriptionService, "is_premium_user", _premium_stub(False))
+        monkeypatch.setattr(SubscriptionService, "has_premium_access", _premium_stub(False))
         monkeypatch.setattr(voice_builder, "build_tiered_voice_adapter", _should_not_run)
         resp = await client.post(
             "/chat/live-gemini-voice",

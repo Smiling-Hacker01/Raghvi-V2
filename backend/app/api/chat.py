@@ -707,7 +707,9 @@ async def live_gemini_voice(
                 voice_id_for_tier,
             )
 
-            is_premium = await SubscriptionService.is_premium_user(user_id, session)
+            # Trial users get the premium voice too; gating is relaxed to premium access
+            # (paid subscription OR unexpired free trial).
+            is_premium = await SubscriptionService.has_premium_access(current_user, session)
             voice_adapter = build_tiered_voice_adapter(is_premium)
             synthesis_request = VoiceSynthesisRequest(
                 text=cleaned_speech_text,
