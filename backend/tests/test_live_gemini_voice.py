@@ -7,12 +7,27 @@ These lock in the Fix-D guarantees:
 - the turn is persisted to the user's conversation and appears in /chat/history.
 """
 
+import base64
+
 import pytest
 from httpx import AsyncClient
 
 import app.services.ai.providers.gemini as gemini_module
+import app.services.voice.voice_adapter_builder as voice_builder
 
 pytestmark = pytest.mark.asyncio
+
+
+class _StubVoiceResponse:
+    audio_data = b"FAKE_EDGE_TTS_AUDIO"
+    audio_format = "wav"
+
+
+class _StubVoiceAdapter:
+    """Stands in for the edge_tts-first fallback adapter (no network, deterministic)."""
+
+    async def synthesize_speech(self, request):
+        return _StubVoiceResponse()
 
 
 class _StubGeminiAdapter:
@@ -112,6 +127,42 @@ class TestLiveGeminiVoiceBehaviour:
         roles = [(m["role"], m["content"]) for m in history.json()["messages"]]
         assert ("user", "remember I like chai") in roles
         assert ("assistant", "Hey! I'm Raghavi.") in roles
+
+    async def test_falls_back_to_edge_tts_when_no_sidecar(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
+    ):
+        """No IndicF5 sidecar configured -> synthesize via the server-side voice adapter
+        (edge_tts) so Raghvi still returns audio instead of forcing robotic on-device TTS."""
+        monkeypatch.setattr(voice_builder, "get_voice_adapter", lambda: _StubVoiceAdapter())
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "hello"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["audio_base64"] is not None
+        assert base64.b64decode(data["audio_base64"]) == b"FAKE_EDGE_TTS_AUDIO"
+        assert data["provider"] == "Raghvi Voice"
+
+    async def test_translate_mode_skips_voice_fallback(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
+    ):
+        """Translate mode is text transliteration only — it must not invoke TTS fallback."""
+        called = {"hit": False}
+
+        def _should_not_run():
+            called["hit"] = True
+            return _StubVoiceAdapter()
+
+        monkeypatch.setattr(voice_builder, "get_voice_adapter", _should_not_run)
+        resp = await client.post(
+            "/chat/live-gemini-voice",
+            json={"message": "kaise ho", "mode": "translate"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert called["hit"] is False
 
     async def test_runs_as_authenticated_user_not_first_row(self, client: AsyncClient):
         """Two users: a message from user B must land in B's conversation, never A's.

@@ -674,6 +674,7 @@ async def live_gemini_voice(
     cleaned_speech_text = clean_text_for_speech(spoken_source, is_hindi=True)
 
     audio_base64 = None
+    synthesized_via: str | None = None
     if sidecar_url:
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
@@ -687,10 +688,33 @@ async def live_gemini_voice(
                 )
                 if res.status_code == 200:
                     audio_base64 = base64.b64encode(res.content).decode("utf-8")
+                    synthesized_via = "indicf5"
                 else:
                     logger.warning(f"Sidecar returned status {res.status_code}: {res.text}")
         except Exception as e:
             logger.warning(f"Voice synthesis via sidecar failed: {e}")
+
+    # Fallback: if the IndicF5 cloned-voice sidecar is unavailable or failed, synthesize with
+    # the server-side voice adapter (edge_tts first — free, no GPU, Hindi-capable) so Raghvi
+    # still speaks in a natural voice instead of dropping all the way to robotic on-device TTS.
+    if audio_base64 is None and request.mode != "translate" and cleaned_speech_text.strip():
+        try:
+            from app.services.voice.providers.base import VoiceSynthesisRequest
+            from app.services.voice.voice_adapter_builder import get_voice_adapter
+
+            voice_adapter = get_voice_adapter()
+            synthesis_request = VoiceSynthesisRequest(
+                text=cleaned_speech_text,
+                voice_id="hi-IN-SwaraNeural",
+                language="hi",
+                speed=request.speed,
+            )
+            audio_response = await voice_adapter.synthesize_speech(synthesis_request)
+            if audio_response and audio_response.audio_data:
+                audio_base64 = base64.b64encode(audio_response.audio_data).decode("utf-8")
+                synthesized_via = "edge_tts"
+        except Exception as e:
+            logger.warning(f"Voice adapter fallback synthesis failed: {e}")
 
     user_voice_prefs: dict = {}
     try:
@@ -701,11 +725,12 @@ async def live_gemini_voice(
 
     custom_voice = user_voice_prefs.get("custom_voice_name")
     is_custom = user_voice_prefs.get("selected_voice_id") == "custom"
-    provider_label = (
-        f"IndicF5 Cloned Voice ({custom_voice})"
-        if is_custom and custom_voice
-        else "Gemini Live + IndicF5 GPU Cloned Voice"
-    )
+    if synthesized_via == "edge_tts":
+        provider_label = "Raghvi Voice"
+    elif is_custom and custom_voice:
+        provider_label = f"IndicF5 Cloned Voice ({custom_voice})"
+    else:
+        provider_label = "Gemini Live + IndicF5 GPU Cloned Voice"
 
     return {
         "user_message": msg,
