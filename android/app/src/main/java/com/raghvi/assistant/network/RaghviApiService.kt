@@ -188,6 +188,8 @@ data class ChatMessage(
     val tokens_used: Int? = null,
     val created_at: String,
     val audio_base64: String? = null,
+    // Sentence-by-sentence audio for a streamed reply; replayed as a gapless queue.
+    val audio_chunks: List<String>? = null,
     val audio_provider: String? = null,
     val action_proposal: ActionProposalPayload? = null
 )

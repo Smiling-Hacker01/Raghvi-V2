@@ -3,16 +3,20 @@ package com.raghvi.assistant.ui.chat
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ChatMessage
 import com.raghvi.assistant.network.ChatSendRequest
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
+import com.raghvi.assistant.network.LiveVoiceEvent
+import com.raghvi.assistant.network.LiveVoiceStreamClient
 import com.raghvi.assistant.network.friendlyError
 import com.raghvi.assistant.voice.AudioPlayer
 import com.raghvi.assistant.voice.RaghviTts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -115,52 +119,17 @@ class ChatViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 if (_uiState.value.isLiveGeminiMode) {
-                    // 🌟 Live Gemini AI Chat + IndicF5 Cloned Voice
                     val historyList = _uiState.value.messages.takeLast(10).map { msg ->
                         mapOf("role" to msg.role, "content" to msg.content)
                     }
-
-                    val liveResponse = ApiClient.authApi.sendLiveGeminiVoice(
-                        LiveGeminiVoiceRequest(
-                            message = trimmed,
-                            mode = "chat",
-                            history = historyList
-                        )
-                    )
-
-                    val assistantMsg = ChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        role = "assistant",
-                        content = liveResponse.assistant_message,
-                        tokens_used = 0,
-                        created_at = java.time.Instant.now().toString(),
-                        audio_base64 = liveResponse.audio_base64,
-                        audio_provider = liveResponse.provider ?: "Gemini Live + IndicF5",
-                        action_proposal = liveResponse.action_proposal
-                    )
-
-                    _uiState.update {
-                        it.copy(
-                            messages = it.messages + assistantMsg,
-                            isSending = false
-                        )
+                    // 🌟 Stream Raghvi's reply so she speaks as it loads. If streaming
+                    // fails, fall back to the single-shot live endpoint (still voiced).
+                    try {
+                        handleLiveStreaming(trimmed, historyList, context)
+                    } catch (streamError: Exception) {
+                        AudioPlayer.stop()
+                        handleLiveNonStreaming(trimmed, historyList, context)
                     }
-
-                    // Auto-play voice if enabled; fall back to on-device TTS when the
-                    // backend returned no cloned-voice audio.
-                    if (_uiState.value.isVoiceAutoPlayEnabled && context != null) {
-                        if (!liveResponse.audio_base64.isNullOrBlank()) {
-                            AudioPlayer.playBase64(context, assistantMsg.id, liveResponse.audio_base64)
-                        } else {
-                            // Speak the backend's cleaned spoken text (Devanagari, no emoji/
-                            // markdown) when available; fall back to the display text otherwise
-                            // (RaghviTts strips emoji/markdown either way).
-                            val spoken = liveResponse.hindi_text?.takeIf { it.isNotBlank() }
-                                ?: liveResponse.assistant_message
-                            RaghviTts.speak(context, spoken)
-                        }
-                    }
-
                 } else {
                     // 💬 Authenticated /chat/send-with-voice API
                     val response = ApiClient.authApi.sendMessageWithVoice(ChatSendRequest(content = trimmed))
@@ -226,8 +195,114 @@ class ChatViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Streaming live chat: collect SSE events and play each spoken sentence as it
+     * arrives (speak-as-it-loads), then post the final reply bubble. Throws on any
+     * stream failure so the caller can fall back to the single-shot endpoint.
+     */
+    private suspend fun handleLiveStreaming(
+        trimmed: String,
+        historyList: List<Map<String, String>>,
+        context: Context?
+    ) {
+        val autoPlay = _uiState.value.isVoiceAutoPlayEnabled && context != null
+        val msgId = UUID.randomUUID().toString()
+        val chunks = mutableListOf<String>()
+        var started = false
+        var finalMessage: String? = null
+        var hindiText: String? = null
+        var provider: String? = null
+        var proposal: ActionProposalPayload? = null
+
+        LiveVoiceStreamClient.stream(message = trimmed, mode = "chat", history = historyList)
+            .collect { event ->
+                when (event) {
+                    is LiveVoiceEvent.Meta -> Unit // user bubble already shown optimistically
+                    is LiveVoiceEvent.Audio -> {
+                        val b64 = event.audioBase64
+                        if (!b64.isNullOrBlank()) {
+                            chunks.add(b64)
+                            if (autoPlay) {
+                                if (!started) {
+                                    AudioPlayer.beginStream(context!!, msgId)
+                                    started = true
+                                }
+                                AudioPlayer.enqueueStream(b64)
+                            }
+                        }
+                    }
+                    is LiveVoiceEvent.Done -> {
+                        finalMessage = event.assistantMessage
+                        hindiText = event.hindiText
+                        provider = event.provider
+                        proposal = event.actionProposal
+                    }
+                    is LiveVoiceEvent.Error -> throw IllegalStateException(event.detail)
+                }
+            }
+
+        if (autoPlay && started) AudioPlayer.endStream()
+
+        val text = finalMessage ?: throw IllegalStateException("Stream ended without a reply")
+
+        val assistantMsg = ChatMessage(
+            id = msgId,
+            role = "assistant",
+            content = text,
+            tokens_used = 0,
+            created_at = java.time.Instant.now().toString(),
+            audio_chunks = if (chunks.isNotEmpty()) chunks.toList() else null,
+            audio_provider = provider ?: "Raghvi Voice",
+            action_proposal = proposal
+        )
+        _uiState.update { it.copy(messages = it.messages + assistantMsg, isSending = false) }
+
+        // No cloned-voice audio came through but autoplay is on — speak on-device.
+        if (autoPlay && chunks.isEmpty()) {
+            val spoken = hindiText?.takeIf { it.isNotBlank() } ?: text
+            RaghviTts.speak(context!!, spoken)
+        }
+    }
+
+    /** Single-shot live voice (fallback when streaming is unavailable). */
+    private suspend fun handleLiveNonStreaming(
+        trimmed: String,
+        historyList: List<Map<String, String>>,
+        context: Context?
+    ) {
+        val liveResponse = ApiClient.authApi.sendLiveGeminiVoice(
+            LiveGeminiVoiceRequest(message = trimmed, mode = "chat", history = historyList)
+        )
+        val assistantMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = "assistant",
+            content = liveResponse.assistant_message,
+            tokens_used = 0,
+            created_at = java.time.Instant.now().toString(),
+            audio_base64 = liveResponse.audio_base64,
+            audio_provider = liveResponse.provider ?: "Gemini Live + IndicF5",
+            action_proposal = liveResponse.action_proposal
+        )
+        _uiState.update { it.copy(messages = it.messages + assistantMsg, isSending = false) }
+
+        if (_uiState.value.isVoiceAutoPlayEnabled && context != null) {
+            if (!liveResponse.audio_base64.isNullOrBlank()) {
+                AudioPlayer.playBase64(context, assistantMsg.id, liveResponse.audio_base64)
+            } else {
+                val spoken = liveResponse.hindi_text?.takeIf { it.isNotBlank() }
+                    ?: liveResponse.assistant_message
+                RaghviTts.speak(context, spoken)
+            }
+        }
+    }
+
     fun playMessageAudio(context: Context, messageId: String, audioBase64: String) {
         AudioPlayer.togglePlay(context, messageId, audioBase64)
+    }
+
+    /** Replay a streamed reply's sentences in order. */
+    fun playMessageChunks(context: Context, messageId: String, chunks: List<String>) {
+        AudioPlayer.togglePlayChunks(context, messageId, chunks)
     }
 
     fun stopAudio() {
