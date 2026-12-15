@@ -238,14 +238,18 @@ async def test_subscription_stats(test_session):
         session=test_session,
     )
 
-    # Get stats
-    stats = await SubscriptionService.get_subscription_stats(user_id, test_session)
+    # Get stats (stats takes the User object so it can report trial status too)
+    from types import SimpleNamespace
+
+    user = SimpleNamespace(id=user_id, created_at=None)
+    stats = await SubscriptionService.get_subscription_stats(user, test_session)
 
     assert stats["plan_id"] == "pro"
     assert stats["plan_name"] == "Pro"
     assert stats["is_active"] is True
     assert stats["voice_slots_available"] == 1
     assert stats["voice_slots_used"] == 0
+    assert stats["has_premium_access"] is True
 
 
 @pytest.mark.asyncio

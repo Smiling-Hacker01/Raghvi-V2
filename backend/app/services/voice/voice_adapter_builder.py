@@ -8,24 +8,29 @@ from app.services.voice.fallback_adapter import VoiceProviderFallbackAdapter
 logger = logging.getLogger(__name__)
 
 
-def build_voice_adapter() -> VoiceProviderFallbackAdapter:
+def build_voice_adapter(
+    provider_names: list[str] | None = None,
+) -> VoiceProviderFallbackAdapter:
     """
     Build voice adapter from application settings.
 
-    Reads provider priority from config and creates fallback adapter.
+    Reads provider priority from config and creates fallback adapter. Pass an explicit
+    ``provider_names`` list to build a tailored chain (e.g. per subscription tier) instead
+    of the global config priority.
     """
     settings = get_settings()
 
-    # Parse provider priority from config
-    provider_names = [
-        name.strip() for name in settings.voice_provider_priority.split(",") if name.strip()
-    ]
+    if provider_names is None:
+        # Parse provider priority from config
+        provider_names = [
+            name.strip() for name in settings.voice_provider_priority.split(",") if name.strip()
+        ]
 
-    if not provider_names:
-        provider_names = ["edge_tts", "elevenlabs", "cartesia", "deepgram", "coqui_xtts"]
-        logger.warning(f"No provider priority configured, using default: {provider_names}")
-    elif "edge_tts" not in provider_names:
-        provider_names.insert(0, "edge_tts")
+        if not provider_names:
+            provider_names = ["edge_tts", "elevenlabs", "cartesia", "deepgram", "coqui_xtts"]
+            logger.warning(f"No provider priority configured, using default: {provider_names}")
+        elif "edge_tts" not in provider_names:
+            provider_names.insert(0, "edge_tts")
 
     # Build provider configs
     provider_configs = []
@@ -167,3 +172,23 @@ def reset_voice_adapter() -> None:
     """Reset global voice adapter (useful for testing or config changes)."""
     global _voice_adapter
     _voice_adapter = None
+
+
+def build_tiered_voice_adapter(is_premium: bool) -> VoiceProviderFallbackAdapter:
+    """Voice adapter chosen by subscription tier.
+
+    Paid users get ElevenLabs (premium cloned voice) with edge_tts as a safety net if
+    ElevenLabs errors or runs out of credits; free users get edge_tts only.
+    """
+    settings = get_settings()
+    if is_premium and settings.elevenlabs_api_key:
+        return build_voice_adapter(["elevenlabs", "edge_tts"])
+    return build_voice_adapter(["edge_tts"])
+
+
+def voice_id_for_tier(is_premium: bool) -> str:
+    """Pick the voice id matching the tier's provider (ElevenLabs clone vs free Hindi)."""
+    settings = get_settings()
+    if is_premium and settings.elevenlabs_api_key and settings.elevenlabs_voice_id:
+        return settings.elevenlabs_voice_id
+    return "hi-IN-SwaraNeural"

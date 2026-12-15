@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
 from app.db.session import get_db_session
+from app.middleware.auth import require_premium
 from app.models.user import User
 from app.schemas.connected_account import (
     ConnectedAccountCreate,
@@ -24,6 +25,8 @@ from app.services.google_oauth_service import GoogleOAuthService
 
 logger = logging.getLogger(__name__)
 
+# Note: premium gating is applied per-endpoint (not at the router) so the public
+# Google OAuth redirect/callback routes below stay reachable without a bearer token.
 router = APIRouter(prefix="/connected-accounts", tags=["connected-accounts"])
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -36,7 +39,11 @@ async def get_provider_presets() -> list[ProviderPresetResponse]:
     return ConnectedAccountService.get_presets()
 
 
-@router.get("", response_model=list[ConnectedAccountResponse])
+@router.get(
+    "",
+    response_model=list[ConnectedAccountResponse],
+    dependencies=[Depends(require_premium)],
+)
 async def list_connected_accounts(
     current_user: CurrentUser,
     session: DbSession,
@@ -53,7 +60,12 @@ async def list_connected_accounts(
     return [ConnectedAccountService.to_response(acc) for acc in accounts]
 
 
-@router.post("", response_model=ConnectedAccountResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ConnectedAccountResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_premium)],
+)
 async def connect_account(
     request: ConnectedAccountCreate,
     current_user: CurrentUser,
@@ -68,7 +80,11 @@ async def connect_account(
     return ConnectedAccountService.to_response(account)
 
 
-@router.get("/{account_id}", response_model=ConnectedAccountResponse)
+@router.get(
+    "/{account_id}",
+    response_model=ConnectedAccountResponse,
+    dependencies=[Depends(require_premium)],
+)
 async def get_connected_account(
     account_id: UUID,
     current_user: CurrentUser,
@@ -88,7 +104,11 @@ async def get_connected_account(
     return ConnectedAccountService.to_response(account)
 
 
-@router.put("/{account_id}", response_model=ConnectedAccountResponse)
+@router.put(
+    "/{account_id}",
+    response_model=ConnectedAccountResponse,
+    dependencies=[Depends(require_premium)],
+)
 async def update_connected_account(
     account_id: UUID,
     request: ConnectedAccountUpdate,
@@ -110,7 +130,11 @@ async def update_connected_account(
     return ConnectedAccountService.to_response(account)
 
 
-@router.delete("/{account_id}", status_code=status.HTTP_200_OK)
+@router.delete(
+    "/{account_id}",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_premium)],
+)
 async def disconnect_account(
     account_id: UUID,
     current_user: CurrentUser,
@@ -130,7 +154,11 @@ async def disconnect_account(
     return {"status": "deleted", "account_id": str(account_id)}
 
 
-@router.post("/{account_id}/sync", response_model=SyncAccountResult)
+@router.post(
+    "/{account_id}/sync",
+    response_model=SyncAccountResult,
+    dependencies=[Depends(require_premium)],
+)
 async def sync_single_account(
     account_id: UUID,
     current_user: CurrentUser,
@@ -147,7 +175,11 @@ async def sync_single_account(
     return result
 
 
-@router.post("/sync-all", response_model=list[SyncAccountResult])
+@router.post(
+    "/sync-all",
+    response_model=list[SyncAccountResult],
+    dependencies=[Depends(require_premium)],
+)
 async def sync_all_user_accounts(
     current_user: CurrentUser,
     session: DbSession,

@@ -171,6 +171,9 @@ class Settings(BaseSettings):
     # Voice provider configuration
     elevenlabs_api_key: str = ""
     elevenlabs_model_id: str = "eleven_multilingual_v2"
+    # Cloned "Raghvi" voice id in ElevenLabs. Used only for paid/subscribed users; free
+    # users always get edge_tts. Empty falls back to the provider's default voice.
+    elevenlabs_voice_id: str = ""
 
     cartesia_api_key: str = ""
     cartesia_model_id: str = "sonic"

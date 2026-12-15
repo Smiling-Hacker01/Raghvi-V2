@@ -8,9 +8,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.subscription import SubscriptionPlan, UserSubscription
+from app.models.user import User
 from app.models.voice import UserVoice
 
 logger = logging.getLogger(__name__)
+
+# New users get full premium access free for this many days after signup.
+# After the trial ends they must subscribe to keep the premium features.
+TRIAL_DAYS = 7
 
 
 class SubscriptionService:
@@ -48,6 +53,53 @@ class SubscriptionService:
                 )
             )
         )
+
+    @staticmethod
+    async def is_premium_user(user_id: str, session: AsyncSession) -> bool:
+        """True if the user has an active paid subscription (any plan other than free).
+
+        Used to gate premium features such as the ElevenLabs cloned voice; users without
+        a paid plan fall back to the free voice (edge_tts).
+        """
+        subscription = await SubscriptionService.get_user_subscription(user_id, session)
+        return subscription is not None and subscription.plan_id not in (None, "", "free")
+
+    @staticmethod
+    def _in_trial(user: User) -> bool:
+        """True while the user is within the free trial window after signup."""
+        created_at = getattr(user, "created_at", None)
+        if created_at is None:
+            # Not yet persisted — treat a brand-new user as inside the trial.
+            return True
+        # created_at may be tz-aware (Postgres) or naive (SQLite); compare in UTC.
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+        return datetime.now(UTC) < created_at + timedelta(days=TRIAL_DAYS)
+
+    @staticmethod
+    def trial_days_remaining(user: User) -> int:
+        """Whole days left in the free trial, rounded up (0 once it has ended)."""
+        created_at = getattr(user, "created_at", None)
+        if created_at is None:
+            return TRIAL_DAYS
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+        remaining = (created_at + timedelta(days=TRIAL_DAYS)) - datetime.now(UTC)
+        if remaining.total_seconds() <= 0:
+            return 0
+        return -(-int(remaining.total_seconds()) // 86400)  # ceil to whole days
+
+    @staticmethod
+    async def has_premium_access(user: User, session: AsyncSession) -> bool:
+        """True if the user may use premium features.
+
+        Access is granted either by an active paid subscription or by still being
+        within the post-signup free trial. Used to gate premium-only features and
+        to decide whether the user gets the premium cloned voice.
+        """
+        if await SubscriptionService.is_premium_user(str(user.id), session):
+            return True
+        return SubscriptionService._in_trial(user)
 
     @staticmethod
     async def create_subscription(
@@ -238,11 +290,14 @@ class SubscriptionService:
 
     @staticmethod
     async def get_subscription_stats(
-        user_id: str,
+        user: User,
         session: AsyncSession,
     ) -> dict:
-        """Get user's subscription stats."""
+        """Get user's subscription stats, including free-trial status."""
 
+        user_id = str(user.id)
+        in_trial = SubscriptionService._in_trial(user)
+        trial_remaining = SubscriptionService.trial_days_remaining(user)
         subscription = await SubscriptionService.get_user_subscription(user_id, session)
 
         if not subscription:
@@ -252,6 +307,9 @@ class SubscriptionService:
                 "days_remaining": 0,
                 "voice_slots_used": 0,
                 "voice_slots_available": 0,
+                "in_trial": in_trial,
+                "trial_days_remaining": trial_remaining,
+                "has_premium_access": in_trial,
             }
 
         plan = await SubscriptionService.get_subscription_plan(subscription.plan_id, session)
@@ -282,6 +340,9 @@ class SubscriptionService:
             "voice_slots_used": voice_count,
             "voice_slots_available": plan.max_custom_voices if plan else 0,
             "auto_renew": subscription.auto_renew,
+            "in_trial": in_trial,
+            "trial_days_remaining": trial_remaining,
+            "has_premium_access": (subscription.plan_id not in (None, "", "free") or in_trial),
         }
 
 

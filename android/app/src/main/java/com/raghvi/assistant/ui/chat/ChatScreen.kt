@@ -328,7 +328,10 @@ fun ChatScreen(
                                 message = message,
                                 isPlayingAudio = uiState.activePlayingMessageId == message.id,
                                 onToggleAudio = {
-                                    if (message.audio_base64 != null) {
+                                    val chunks = message.audio_chunks
+                                    if (!chunks.isNullOrEmpty()) {
+                                        chatViewModel.playMessageChunks(context, message.id, chunks)
+                                    } else if (message.audio_base64 != null) {
                                         chatViewModel.playMessageAudio(context, message.id, message.audio_base64)
                                     }
                                 }
@@ -564,8 +567,8 @@ fun MessageBubble(
                 ActionProposalCard(action = message.action_proposal)
             }
 
-            // Audio Player Controls for Assistant Messages
-            if (!isUser && message.audio_base64 != null) {
+            // Audio Player Controls for Assistant Messages (single clip or streamed chunks)
+            if (!isUser && (message.audio_base64 != null || !message.audio_chunks.isNullOrEmpty())) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

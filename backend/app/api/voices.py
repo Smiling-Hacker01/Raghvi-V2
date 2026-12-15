@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import get_current_user
 from app.core.config import get_settings
 from app.db.session import get_db_session
+from app.middleware.auth import require_premium
 from app.models.user import User
 from app.services.storage.s3_service import S3Service
 from app.services.subscription_service import SubscriptionService
@@ -135,7 +136,7 @@ async def list_my_voices(
         ) from e
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(require_premium)])
 async def upload_voice_sample(
     current_user: CurrentUser,
     session: DbSession,
@@ -273,7 +274,7 @@ async def upload_voice_sample(
         ) from e
 
 
-@router.post("/clone-custom-sample")
+@router.post("/clone-custom-sample", dependencies=[Depends(require_premium)])
 async def clone_custom_sample(
     current_user: CurrentUser,
     session: DbSession,
@@ -370,7 +371,7 @@ async def reset_default_voice(
     }
 
 
-@router.post("/{voice_id}/clone")
+@router.post("/{voice_id}/clone", dependencies=[Depends(require_premium)])
 async def clone_voice(
     voice_id: UUID,
     current_user: CurrentUser,
