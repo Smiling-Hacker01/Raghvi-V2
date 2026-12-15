@@ -30,6 +30,9 @@ data class SubscriptionUiState(
     val plans: List<SubscriptionPlan> = emptyList(),
     val currentPlanId: String? = null,
     val isPremium: Boolean = false,
+    // A real paying subscriber (not merely on the free trial). Trial users still
+    // see enabled plan buttons so they can subscribe before the trial ends.
+    val isPaidSubscriber: Boolean = false,
     val inTrial: Boolean = false,
     val trialDaysRemaining: Int = 0,
     val submittingPlanId: String? = null,
@@ -64,6 +67,7 @@ class SubscriptionViewModel : ViewModel() {
                         plans = planList.plans.filter { p -> p.id != "free" && isPaid(p) },
                         currentPlanId = planList.user_current_plan,
                         isPremium = stats?.has_premium_access ?: false,
+                        isPaidSubscriber = (stats?.has_premium_access ?: false) && !(stats?.in_trial ?: false),
                         inTrial = stats?.in_trial ?: false,
                         trialDaysRemaining = stats?.trial_days_remaining ?: 0
                     )
@@ -127,6 +131,7 @@ class SubscriptionViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isPremium = true,
+                        isPaidSubscriber = true,
                         statusMessage = "You're all set — welcome to Raghvi Premium!"
                     )
                 }
