@@ -1,10 +1,12 @@
 """Subscription and billing endpoints."""
 
 import logging
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
@@ -17,6 +19,7 @@ from app.payments.base import (
 from app.payments.base import (
     PaymentProviderError,
 )
+from app.payments.providers.google_play_provider import GooglePlayProvider
 from app.schemas.subscription import (
     CancelSubscriptionRequest,
     CheckoutSessionRequest,
@@ -55,6 +58,8 @@ async def list_plans(
                     name=plan.name,
                     description=plan.description,
                     price_usd=plan.price_usd,
+                    price_inr=getattr(plan, "price_inr", None),
+                    play_product_id=getattr(plan, "play_product_id", None),
                     billing_cycle=plan.billing_cycle,
                     max_custom_voices=plan.max_custom_voices,
                     supported_languages=plan.supported_languages,
@@ -128,7 +133,10 @@ async def upgrade_subscription(
         plan = await SubscriptionService.get_subscription_plan(request.plan_id, session)
         if not plan or not plan.is_active:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found")
-        if plan.price_usd <= 0:
+        is_paid_plan = plan.id != "free" and (
+            (plan.price_usd or 0) > 0 or (getattr(plan, "price_inr", 0) or 0) > 0
+        )
+        if not is_paid_plan:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="The free plan does not require checkout",
@@ -152,9 +160,17 @@ async def upgrade_subscription(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Unsupported billing cycle for checkout",
             )
-        amount_cents = int(
-            (Decimal(str(plan.price_usd)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        )
+        # Stripe needs a server-calculated amount in the smallest currency unit.
+        # Razorpay/Google Play take the price from the provider-side plan/product,
+        # so the amount is left unset for them.
+        amount_cents: int | None = None
+        currency = "usd"
+        if plan.price_usd and plan.price_usd > 0:
+            amount_cents = int(
+                (Decimal(str(plan.price_usd)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+        elif getattr(plan, "price_inr", 0):
+            currency = "inr"
         provider = get_payment_provider()
         result = await provider.create_checkout_session(
             ProviderCheckoutSessionRequest(
@@ -165,6 +181,7 @@ async def upgrade_subscription(
                 customer_email=current_user.email,
                 metadata=request.metadata or {},
                 amount_cents=amount_cents,
+                currency=currency,
                 billing_cycle=billing_cycle,
                 plan_name=plan.name,
             )
@@ -190,6 +207,74 @@ async def upgrade_subscription(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to initiate upgrade",
         ) from e
+
+
+class PlayVerifyRequest(BaseModel):
+    """Body for verifying an in-app Google Play purchase."""
+
+    product_id: str
+    purchase_token: str
+
+
+@router.post("/google-play/verify")
+async def verify_google_play_purchase(
+    request: PlayVerifyRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> dict:
+    """Verify a Play Billing purchase token and activate the user's subscription."""
+    provider = get_payment_provider("google_play")
+    if not isinstance(provider, GooglePlayProvider):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Google Play billing is not configured",
+        )
+
+    try:
+        result = await provider.verify_purchase(request.product_id, request.purchase_token)
+    except PaymentProviderError as e:
+        logger.error("Play purchase verification failed: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Could not verify purchase"
+        ) from e
+
+    if result.get("status") not in {"active", "trialing"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Purchase is not active"
+        )
+    plan_id = result.get("plan_id")
+    if not plan_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown Play product")
+    # The app stamps our user id as the obfuscated account id at purchase time; reject a
+    # token that belongs to a different account (replay / token sharing).
+    obfuscated = result.get("user_id")
+    if obfuscated and obfuscated != str(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This purchase belongs to another account",
+        )
+
+    period_end = result.get("current_period_end")
+    provider_period_end = (
+        datetime.fromtimestamp(period_end, UTC).replace(tzinfo=None) if period_end else None
+    )
+    await SubscriptionService.create_subscription(
+        user_id=str(current_user.id),
+        plan_id=plan_id,
+        provider_name="google_play",
+        provider_subscription_id=request.purchase_token,
+        provider_customer_id=obfuscated,
+        provider_period_end=provider_period_end,
+        session=session,
+    )
+
+    if not result.get("acknowledged"):
+        try:
+            await provider.acknowledge_purchase(request.product_id, request.purchase_token)
+        except Exception as e:  # noqa: BLE001 - acknowledgement is best-effort
+            logger.warning("Play acknowledge failed: %s", e)
+
+    return {"status": "active", "plan_id": plan_id}
 
 
 @router.post("/cancel")

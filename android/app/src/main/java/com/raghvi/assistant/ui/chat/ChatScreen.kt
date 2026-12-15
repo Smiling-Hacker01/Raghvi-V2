@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -105,6 +106,7 @@ fun ChatScreen(
     onNavigateToMemories: () -> Unit = {},
     onNavigateToTasks: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
+    onNavigateToPaywall: () -> Unit = {},
     onLogout: () -> Unit = {},
     chatViewModel: ChatViewModel = viewModel()
 ) {
@@ -193,6 +195,14 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    // Go Premium
+                    IconButton(onClick = onNavigateToPaywall) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = "Go Premium",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     // Voice Auto-play toggle
                     IconButton(onClick = { chatViewModel.toggleVoiceAutoPlay() }) {
                         Icon(

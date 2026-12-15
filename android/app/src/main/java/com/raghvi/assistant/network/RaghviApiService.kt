@@ -285,6 +285,84 @@ data class TaskUpdateRequest(
     val tags: List<String>? = null
 )
 
+// Subscriptions & Billing
+@Serializable
+data class SubscriptionPlan(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val price_usd: Double = 0.0,
+    val price_inr: Double? = null,
+    val play_product_id: String? = null,
+    val billing_cycle: String = "monthly",
+    val max_custom_voices: Int = 0,
+    val supported_languages: String = "",
+    val daily_message_limit: Int? = null,
+    val priority_support: Boolean = false,
+    val family_sharing_slots: Int = 0
+)
+
+@Serializable
+data class SubscriptionListResponse(
+    val plans: List<SubscriptionPlan> = emptyList(),
+    val user_current_plan: String? = null
+)
+
+@Serializable
+data class UserSubscriptionResponse(
+    val id: String,
+    val user_id: String,
+    val plan_id: String,
+    val plan_name: String,
+    val started_at: String,
+    val expires_at: String,
+    val is_active: Boolean = false,
+    val is_expired: Boolean = false,
+    val days_remaining: Int = 0,
+    val auto_renew: Boolean = false,
+    val provider_name: String? = null,
+    val provider_subscription_id: String? = null
+)
+
+@Serializable
+data class CheckoutSessionRequest(
+    val plan_id: String,
+    val success_url: String,
+    val cancel_url: String,
+    val metadata: Map<String, String>? = null
+)
+
+@Serializable
+data class CheckoutSessionResponse(
+    val provider_name: String,
+    val session_id: String,
+    val checkout_url: String,
+    val expires_at: Long? = null
+)
+
+@Serializable
+data class PlayVerifyRequest(
+    val product_id: String,
+    val purchase_token: String
+)
+
+@Serializable
+data class PlayVerifyResponse(
+    val status: String,
+    val plan_id: String? = null
+)
+
+@Serializable
+data class SubscriptionStats(
+    val plan_id: String? = null,
+    val plan_name: String? = null,
+    val is_active: Boolean = false,
+    val days_remaining: Int = 0,
+    val has_premium_access: Boolean = false,
+    val in_trial: Boolean = false,
+    val trial_days_remaining: Int = 0
+)
+
 interface RaghviApiService {
     @GET("/health")
     suspend fun getHealth(): StatusResponse
@@ -492,6 +570,22 @@ interface RaghviApiService {
 
     @POST("/connected-accounts/sync-all")
     suspend fun syncAllConnectedAccounts(): List<SyncAccountResult>
+
+    // M8 — Subscriptions & Billing
+    @GET("/subscriptions/plans")
+    suspend fun getSubscriptionPlans(): SubscriptionListResponse
+
+    @GET("/subscriptions/me")
+    suspend fun getMySubscription(): UserSubscriptionResponse
+
+    @GET("/subscriptions/stats")
+    suspend fun getSubscriptionStats(): SubscriptionStats
+
+    @POST("/subscriptions/upgrade")
+    suspend fun upgradeSubscription(@Body request: CheckoutSessionRequest): CheckoutSessionResponse
+
+    @POST("/subscriptions/google-play/verify")
+    suspend fun verifyGooglePlayPurchase(@Body request: PlayVerifyRequest): PlayVerifyResponse
 
     // Meetings & Audio Intelligence
     @GET("/meetings")

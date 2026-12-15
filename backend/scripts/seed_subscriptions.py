@@ -17,59 +17,73 @@ async def seed_plans():
     engine = create_async_engine(settings.database_url)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
+    # Active catalog shown in the app. Premium is sold as two Google Play plans
+    # (monthly / annual); the Play Console is the source of truth for the price the
+    # user is actually charged, so price_inr here is for display/admin reference.
     plans = [
         {
             "id": "free",
             "name": "Free",
-            "description": "Basic access with system voices",
+            "description": "Chat with Raghvi, plus a 7-day trial of the premium features",
             "price_usd": 0.0,
+            "price_inr": 0.0,
+            "billing_cycle": "monthly",
             "max_custom_voices": 0,
-            "supported_languages": "en",
-        },
-        {
-            "id": "pro",
-            "name": "Pro",
-            "description": "1 custom voice with priority support",
-            "price_usd": 9.99,
-            "max_custom_voices": 1,
             "supported_languages": "en,hi",
-            "priority_support": False,
         },
         {
-            "id": "premium",
-            "name": "Premium",
-            "description": "3 custom voices with advanced features",
-            "price_usd": 19.99,
+            "id": "premium_monthly",
+            "name": "Raghvi Premium (Monthly)",
+            "description": (
+                "Everything in Raghvi: meeting scheduling, email & WhatsApp, daily "
+                "briefings, and the premium cloned voice."
+            ),
+            "price_usd": 0.0,
+            "price_inr": 299.0,
+            "billing_cycle": "monthly",
+            "play_product_id": "raghvi_premium_monthly",
             "max_custom_voices": 3,
             "supported_languages": "en,hi",
             "priority_support": True,
         },
         {
-            "id": "platinum",
-            "name": "Platinum",
-            "description": "5 custom voices with family sharing",
-            "price_usd": 29.99,
-            "max_custom_voices": 5,
+            "id": "premium_annual",
+            "name": "Raghvi Premium (Annual)",
+            "description": "All Premium features, billed yearly — 2 months free.",
+            "price_usd": 0.0,
+            "price_inr": 2990.0,
+            "billing_cycle": "yearly",
+            "play_product_id": "raghvi_premium_annual",
+            "max_custom_voices": 3,
             "supported_languages": "en,hi",
             "priority_support": True,
-            "family_sharing_slots": 3,
         },
     ]
 
+    # Legacy USD/Stripe tiers that predate the Play Billing catalog — hide them.
+    deactivate_ids = ["pro", "premium", "platinum"]
+
     async with async_session() as session:
         for plan_data in plans:
-            # Check if plan already exists
             existing = await session.scalar(
                 select(SubscriptionPlan).where(SubscriptionPlan.id == plan_data["id"])
             )
-
             if existing:
-                print(f"✓ Plan '{plan_data['id']}' already exists")
-                continue
+                for field, value in plan_data.items():
+                    setattr(existing, field, value)
+                existing.is_active = True
+                print(f"~ Updated plan '{plan_data['id']}'")
+            else:
+                session.add(SubscriptionPlan(**plan_data))
+                print(f"+ Created plan '{plan_data['id']}'")
 
-            plan = SubscriptionPlan(**plan_data)
-            session.add(plan)
-            print(f"+ Created plan '{plan_data['id']}'")
+        for plan_id in deactivate_ids:
+            existing = await session.scalar(
+                select(SubscriptionPlan).where(SubscriptionPlan.id == plan_id)
+            )
+            if existing and existing.is_active:
+                existing.is_active = False
+                print(f"- Deactivated legacy plan '{plan_id}'")
 
         await session.commit()
 
