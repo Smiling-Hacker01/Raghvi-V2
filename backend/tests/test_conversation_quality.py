@@ -33,7 +33,9 @@ async def test_language_and_speech_rhythm_instructions():
     """Verify prompt instructs Devanagari for Hindi voice_text and natural conversational pacing."""
     prompt = await build_system_prompt()
 
-    assert "ALWAYS write Hindi/Urdu words in Devanagari script" in prompt
+    assert "Write EVERY Hindi/Urdu word in DEVANAGARI" in prompt
+    # voice_text must be mixed-script so Hinglish pronounces correctly
+    assert "Keep genuine English words in normal ENGLISH spelling" in prompt
     assert "<emotion>" in prompt
     assert "<voice_text>" in prompt
     assert "<chat_text>" in prompt
