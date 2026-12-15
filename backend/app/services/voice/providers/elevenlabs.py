@@ -188,8 +188,6 @@ class ElevenLabsProvider(VoiceProvider):
                 or (request.language and request.language.lower().startswith("hi"))
                 or bool(words & hinglish_keywords)
             )
-            language_code = "hi" if is_hindi else "en"
-
             # Always use multilingual_v2 for Hindi/Hinglish to avoid American phonetic reading
             model_id = self.model_id
             if is_hindi or model_id in ["eleven_monolingual_v1", "eleven_multilingual_v1"]:
@@ -213,7 +211,10 @@ class ElevenLabsProvider(VoiceProvider):
             payload = {
                 "text": normalized_text,
                 "model_id": model_id,
-                "language_code": language_code,
+                # No language_code on purpose: multilingual_v2 code-switches by script, so
+                # Devanagari is spoken as Hindi and Latin words as English. Forcing a single
+                # language made mixed Hinglish mispronounce (English words read with Hindi
+                # phonetics, or Hindi-in-Latin read as English).
                 "voice_settings": {
                     **voice_settings,
                     "use_speaker_boost": True,  # adds warmth and vocal presence
@@ -240,7 +241,7 @@ class ElevenLabsProvider(VoiceProvider):
 
             logger.info(
                 f"ElevenLabs TTS: voice={voice_id}, emotion={emotion_key}, "
-                f"lang={language_code}, model={self.model_id}, "
+                f"hindi={is_hindi}, model={self.model_id}, "
                 f"stability={voice_settings['stability']}"
             )
 
