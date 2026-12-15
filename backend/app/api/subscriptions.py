@@ -58,6 +58,8 @@ async def list_plans(
                     name=plan.name,
                     description=plan.description,
                     price_usd=plan.price_usd,
+                    price_inr=getattr(plan, "price_inr", None),
+                    play_product_id=getattr(plan, "play_product_id", None),
                     billing_cycle=plan.billing_cycle,
                     max_custom_voices=plan.max_custom_voices,
                     supported_languages=plan.supported_languages,

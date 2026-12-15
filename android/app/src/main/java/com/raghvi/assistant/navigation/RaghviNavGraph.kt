@@ -21,6 +21,7 @@ import com.raghvi.assistant.ui.memories.MemoriesScreen
 import com.raghvi.assistant.ui.privacy.PrivacyScreen
 import com.raghvi.assistant.ui.register.RegisterScreen
 import com.raghvi.assistant.ui.splash.SplashScreen
+import com.raghvi.assistant.ui.subscription.PaywallScreen
 import com.raghvi.assistant.ui.tasks.TasksScreen
 import com.raghvi.assistant.ui.welcome.WelcomeScreen
 
@@ -37,6 +38,7 @@ object RaghviDestinations {
     const val TASKS = "tasks"
     const val PRIVACY = "privacy"
     const val INTEGRATIONS = "integrations"
+    const val PAYWALL = "paywall"
 }
 
 @Composable
@@ -142,6 +144,7 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
                 onNavigateToMemories = { navigateToTab(RaghviDestinations.MEMORIES) },
                 onNavigateToTasks = { navigateToTab(RaghviDestinations.TASKS) },
                 onNavigateToPrivacy = { navigateToTab(RaghviDestinations.PRIVACY) },
+                onNavigateToPaywall = { navController.navigate(RaghviDestinations.PAYWALL) },
                 onLogout = {
                     ApiClient.tokens().clearTokens()
                     navController.navigate(RaghviDestinations.LOGIN) {
@@ -189,6 +192,10 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
 
         composable(RaghviDestinations.INTEGRATIONS) {
             IntegrationsScreen(onNavigateBack = { navController.popBackStack() })
+        }
+
+        composable(RaghviDestinations.PAYWALL) {
+            PaywallScreen(onNavigateBack = { navController.popBackStack() })
         }
     }
 }

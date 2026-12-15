@@ -10,6 +10,8 @@ class SubscriptionPlanResponse(BaseModel):
     name: str
     description: str | None
     price_usd: float
+    price_inr: float | None = None
+    play_product_id: str | None = None
     billing_cycle: str
     max_custom_voices: int
     supported_languages: str
