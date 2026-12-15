@@ -2,7 +2,7 @@
 
 Locks in that Raghvi speaks as the reply loads:
 - the endpoint is authenticated;
-- it emits one `audio` event per spoken sentence (so playback can start early);
+- it emits a single `audio` event for the whole reply (smooth, one-shot synthesis);
 - chat_text is returned for display in the final `done` event and is never spoken;
 - the turn is persisted to the user's conversation history.
 """
@@ -85,7 +85,7 @@ async def test_stream_requires_authentication(client: AsyncClient):
     assert resp.status_code == 401
 
 
-async def test_stream_emits_sentence_audio_then_done(client: AsyncClient, auth_headers: dict):
+async def test_stream_emits_single_audio_then_done(client: AsyncClient, auth_headers: dict):
     resp = await client.post(
         "/chat/live-gemini-voice/stream",
         json={"message": "who are you?"},
@@ -100,12 +100,14 @@ async def test_stream_emits_sentence_audio_then_done(client: AsyncClient, auth_h
     assert kinds[-1] == "done"
 
     audio_events = [d for (k, d) in events if k == "audio"]
-    # one audio event per spoken sentence, in order
-    assert [a["seq"] for a in audio_events] == [0, 1, 2]
-    assert [a["text"] for a in audio_events] == ["नमस्ते!", "मैं राघवी हूँ।", "कैसे हो?"]
-    assert all(a["audio_base64"] for a in audio_events)
+    # a single audio event for the whole reply (one-shot synthesis → smooth flow)
+    assert len(audio_events) == 1
+    audio = audio_events[0]
+    assert audio["seq"] == 0
+    assert audio["text"] == "नमस्ते! मैं राघवी हूँ। कैसे हो?"
+    assert audio["audio_base64"]
     # chat_text must never be spoken
-    assert all("Raghvi" not in a["text"] for a in audio_events)
+    assert "Raghvi" not in audio["text"]
 
     done = events[-1][1]
     assert done["assistant_message"] == "Hi! I'm Raghvi."

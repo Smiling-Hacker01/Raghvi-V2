@@ -784,7 +784,7 @@ async def live_gemini_voice_stream(
 
     Events (``event:`` / JSON ``data:``):
       - ``meta``  {"user_message"}
-      - ``audio`` {"seq", "text", "audio_base64"|null, "provider"} — one per sentence
+      - ``audio`` {"seq", "text", "audio_base64"|null, "provider"} — one for the whole reply
       - ``done``  {"assistant_message", "hindi_text", "action_proposal", "provider"}
       - ``error`` {"detail"}
     """
@@ -847,14 +847,11 @@ async def live_gemini_voice_stream(
         yield _sse("meta", {"user_message": msg})
 
         streamer = SpokenSentenceStreamer(use_tags=not is_translate)
-        seq = 0
 
-        async def speak(sentence: str):
-            nonlocal seq
-            cleaned = clean_text_for_speech(sentence, is_hindi=True)
+        async def synth(text: str) -> str | None:
+            cleaned = clean_text_for_speech(text, is_hindi=True)
             if not cleaned.strip():
                 return None
-            audio_b64 = None
             try:
                 resp = await voice_adapter.synthesize_speech(
                     VoiceSynthesisRequest(
@@ -865,20 +862,10 @@ async def live_gemini_voice_stream(
                     )
                 )
                 if resp and resp.audio_data:
-                    audio_b64 = base64.b64encode(resp.audio_data).decode("utf-8")
+                    return base64.b64encode(resp.audio_data).decode("utf-8")
             except Exception as e:
-                logger.warning(f"Streaming sentence synthesis failed: {e}")
-            event = _sse(
-                "audio",
-                {
-                    "seq": seq,
-                    "text": sentence,
-                    "audio_base64": audio_b64,
-                    "provider": provider_label,
-                },
-            )
-            seq += 1
-            return event
+                logger.warning(f"Live voice synthesis failed: {e}")
+            return None
 
         stream_failed = False
         try:
@@ -888,25 +875,15 @@ async def live_gemini_voice_stream(
                 max_tokens=800,
                 temperature=0.7,
             ):
-                for sentence in streamer.feed(delta):
-                    event = await speak(sentence)
-                    if event:
-                        yield event
-            for sentence in streamer.finalize():
-                event = await speak(sentence)
-                if event:
-                    yield event
+                streamer.feed(delta)
         except Exception as e:
             logger.error(f"Live Gemini stream failed: {e}")
             stream_failed = True
 
         raw = streamer.raw
         if stream_failed and not raw.strip():
-            # Nothing usable streamed — speak a warm fallback and finish.
+            # Nothing usable streamed — fall back to a warm one-liner.
             fallback = "अरे यार! मैं राघवी हूँ... बोलो, क्या चल रहा है?"
-            event = await speak(fallback)
-            if event:
-                yield event
             display_text = fallback
             spoken_source = fallback
         elif is_translate:
@@ -918,6 +895,19 @@ async def live_gemini_voice_stream(
             _chat = re.search(r"<chat_text>(.*?)</chat_text>", raw, flags)
             spoken_source = _voice.group(1).strip() if _voice else raw.strip()
             display_text = _chat.group(1).strip() if _chat else spoken_source
+
+        # Smooth, single-call synthesis: speak the whole reply in one shot so the
+        # voice flows naturally instead of pausing/resetting between sentences.
+        audio_b64 = await synth(spoken_source)
+        yield _sse(
+            "audio",
+            {
+                "seq": 0,
+                "text": spoken_source,
+                "audio_base64": audio_b64,
+                "provider": provider_label,
+            },
+        )
 
         # Persist the turn (parity with the non-streaming endpoint).
         if not is_translate and conversation is not None and display_text:

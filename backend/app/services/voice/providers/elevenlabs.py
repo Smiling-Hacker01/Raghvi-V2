@@ -217,7 +217,9 @@ class ElevenLabsProvider(VoiceProvider):
                 "voice_settings": {
                     **voice_settings,
                     "use_speaker_boost": True,  # adds warmth and vocal presence
-                    "speed": 0.85,  # calm, clear, articulate pacing (prevents rushed speech)
+                    # Honor the caller's requested pace (defaults to 1.0 — natural,
+                    # playground-like flow). A hardcoded slow value made speech drag.
+                    "speed": request.speed if request.speed else 1.0,
                 },
             }
 
