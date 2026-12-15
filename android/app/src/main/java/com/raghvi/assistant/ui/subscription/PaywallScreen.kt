@@ -144,7 +144,7 @@ fun PaywallScreen(
                         TrialBanner(daysRemaining = uiState.trialDaysRemaining)
                     }
 
-                    if (uiState.isPremium && !uiState.inTrial) {
+                    if (uiState.isPaidSubscriber) {
                         Spacer(Modifier.height(12.dp))
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -166,7 +166,7 @@ fun PaywallScreen(
                             plan = plan,
                             isCurrent = plan.id == uiState.currentPlanId,
                             isSubmitting = uiState.submittingPlanId == plan.id,
-                            enabled = uiState.submittingPlanId == null && !uiState.isPremium,
+                            enabled = uiState.submittingPlanId == null && !uiState.isPaidSubscriber,
                             onSubscribe = { viewModel.startCheckout(plan) }
                         )
                         Spacer(Modifier.height(14.dp))
