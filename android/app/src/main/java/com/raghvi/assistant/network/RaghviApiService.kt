@@ -672,7 +672,9 @@ data class ActionProposalResponse(
     val description: String? = null,
     val expires_at: String,
     val created_at: String,
-    val confirmed_at: String? = null
+    val confirmed_at: String? = null,
+    // What actually happened when a confirmed action executed (e.g. who was invited).
+    val outcome: String? = null
 )
 
 @Serializable

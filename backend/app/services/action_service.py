@@ -143,34 +143,54 @@ class ActionService:
             proposal.status = "confirmed"
             proposal.confirmed_at = now
 
-            # Automated execution hook for meeting proposals
+            # Meetings execute on confirmation. The outcome is recorded on the proposal
+            # either way: "executed" only if the event or an invitation went through.
             if proposal.action_type == "schedule_meeting":
-                try:
-                    from app.services.communication_service import CommunicationService
+                from app.services.communication_service import CommunicationService
+                from app.services.meeting_time import MeetingTimeError
 
-                    params = proposal.parameters or {}
+                params = dict(proposal.parameters or {})
+                try:
                     res = await CommunicationService.send_meeting_invitations(
                         user_id=str(user_id),
                         title=params.get("title", "Meeting"),
-                        date=params.get("date", ""),
-                        start_time=params.get("start_time", ""),
+                        date=params.get("date"),
+                        start_time=params.get("start_time"),
                         attendees=params.get("attendees", []),
                         description=params.get("description"),
-                        meet_link=params.get("meet_link"),
                         session=session,
+                        start_at=params.get("start_at"),
+                        timezone=params.get("timezone"),
                     )
-                    if res:
-                        updated_params = dict(params)
-                        if res.get("meet_link"):
-                            updated_params["meet_link"] = res["meet_link"]
-                        updated_params["calendar_created"] = res.get("calendar_created", False)
-                        updated_params["requires_calendar_reauth"] = res.get(
-                            "requires_calendar_reauth", False
+                except MeetingTimeError as e:
+                    params["error"] = str(e)
+                    proposal.status = "failed"
+                except Exception:
+                    logger.exception(f"Meeting dispatch failed for proposal {proposal.id}")
+                    params["error"] = "Something went wrong while creating the meeting"
+                    proposal.status = "failed"
+                else:
+                    for key in (
+                        "meet_link",
+                        "event_link",
+                        "calendar_created",
+                        "requires_calendar_reauth",
+                        "sent_to",
+                        "failed_to",
+                        "no_email",
+                        "error",
+                        "when",
+                    ):
+                        if key in res:
+                            params[key] = res[key]
+                    if res.get("calendar_created") or res.get("sent_to"):
+                        proposal.status = "executed"
+                    else:
+                        proposal.status = "failed"
+                        params["error"] = res.get("error") or (
+                            "Neither the calendar event nor any invitation went through"
                         )
-                        proposal.parameters = updated_params
-                    proposal.status = "executed"
-                except Exception as e:
-                    logger.error(f"Failed to dispatch invites on meeting confirmation: {e}")
+                proposal.parameters = params
         else:
             proposal.status = "cancelled"
 

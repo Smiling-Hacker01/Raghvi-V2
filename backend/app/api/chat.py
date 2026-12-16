@@ -513,24 +513,28 @@ async def _resolve_comm_context(
             }
 
         elif itype == "schedule_meeting":
-            proposal = await CommunicationService.schedule_meeting_action(
-                user_id=u_id,
-                title=comm_intent.get("title", "Meeting with Raghvi"),
-                date=comm_intent.get("date", "tomorrow"),
-                start_time=comm_intent.get("time", "11:00 AM"),
-                attendees=comm_intent.get("attendees", []),
-                session=db_sess,
-            )
-            params = proposal.parameters or {}
-            meet_link = params.get("meet_link")
-            comm_context = f"Scheduled Google Meet: '{proposal.description}' with link {meet_link}."
-            action_proposal_dict = {
-                "proposal_id": str(proposal.id),
-                "action_type": "schedule_meeting",
-                "parameters": params,
-                "description": proposal.description,
-                "meet_link": meet_link,
-            }
+            from app.services.meeting_time import MeetingTimeError
+
+            try:
+                proposal = await CommunicationService.schedule_meeting_action(
+                    user_id=u_id,
+                    title=comm_intent.get("title") or "Meeting",
+                    date=comm_intent.get("date"),
+                    start_time=comm_intent.get("time"),
+                    attendees=comm_intent.get("attendees", []),
+                    session=db_sess,
+                )
+            except MeetingTimeError as e:
+                comm_context = CommunicationService.meeting_needs_details_context(str(e))
+            else:
+                comm_context = CommunicationService.meeting_awaiting_confirmation_context(proposal)
+                action_proposal_dict = {
+                    "proposal_id": str(proposal.id),
+                    "action_type": "schedule_meeting",
+                    "parameters": proposal.parameters or {},
+                    "description": proposal.description,
+                    "meet_link": None,
+                }
     except Exception as e:
         logger.warning(f"Error checking communication context in live voice: {e}")
 
