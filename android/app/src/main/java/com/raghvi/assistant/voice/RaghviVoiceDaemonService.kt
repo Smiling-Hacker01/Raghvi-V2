@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import com.raghvi.assistant.MainActivity
 import com.raghvi.assistant.R
 import com.raghvi.assistant.actions.ActionDispatcher
+import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
 import kotlinx.coroutines.CoroutineScope
@@ -144,7 +145,20 @@ class RaghviVoiceDaemonService : Service() {
 
                 // 2. Dispatch any scheduled meeting / WhatsApp / email action
                 val proposal = liveResponse.action_proposal
-                if (proposal != null) {
+                if (proposal != null && ClockActions.handles(proposal.action_type)) {
+                    // Android blocks a background service from opening the Clock app, and
+                    // the block is silent. Ask the user to tap a notification instead.
+                    val posted = ClockActions.notifyToRun(
+                        applicationContext, proposal.action_type, proposal.parameters
+                    )
+                    if (!posted) {
+                        Log.w(TAG, "Clock action ${proposal.action_type} not delivered: notifications blocked")
+                        RaghviTts.speak(
+                            applicationContext,
+                            "Notifications are off, so I couldn't set it. Open the app and ask me again."
+                        )
+                    }
+                } else if (proposal != null) {
                     ActionDispatcher.dispatchAction(applicationContext, proposal.action_type, proposal.parameters)
                 }
 

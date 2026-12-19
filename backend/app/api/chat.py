@@ -167,6 +167,7 @@ async def send_message_with_voice(
             "user_message": result["user_message"],
             "assistant_message": result["assistant_message"],
             "tokens_used": result["tokens_used"],
+            "action_proposal": result.get("action_proposal"),
             "audio": {
                 "data_base64": audio_base64,
                 "format": audio_response.audio_format,
@@ -426,6 +427,12 @@ async def _resolve_comm_context(
     message is not a communication command or the lookup fails.
     """
     from app.services.communication_service import CommunicationService
+    from app.services.device_commands import parse_device_command
+
+    # Alarms/timers run on the phone (Clock app); the app executes the device action.
+    device_command = parse_device_command(msg)
+    if device_command:
+        return device_command.prompt_context(), device_command.action_dict()
 
     comm_intent = CommunicationService.parse_communication_intent(msg)
     if not comm_intent:

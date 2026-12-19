@@ -3,6 +3,8 @@ package com.raghvi.assistant.ui.chat
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.raghvi.assistant.actions.ClockActions
+import com.raghvi.assistant.actions.ClockActions.ClockResult
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ChatMessage
@@ -38,6 +40,37 @@ data class ChatUiState(
 class ChatViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    // Outcome of alarm/timer actions run on this phone, keyed by assistant message id.
+    private val _clockResults = MutableStateFlow<Map<String, ClockResult>>(emptyMap())
+    val clockResults: StateFlow<Map<String, ClockResult>> = _clockResults.asStateFlow()
+
+    /**
+     * The user asked for an alarm/timer and the reply carries the device action: run it
+     * on the Clock app now (the app is in the foreground) and record the real outcome.
+     */
+    private fun runClockAction(message: ChatMessage, context: Context?) {
+        val action = message.action_proposal ?: return
+        if (!ClockActions.handles(action.action_type)) return
+        if (context == null) {
+            _clockResults.update {
+                it + (message.id to ClockResult.Failed("Couldn't reach the Clock app. Please try again."))
+            }
+            return
+        }
+        _clockResults.update { it + (message.id to ClockResult.Running) }
+        viewModelScope.launch {
+            // Application context: the Activity must not be held across the verify wait.
+            val result = ClockActions.run(context.applicationContext, action.action_type, action.parameters)
+            _clockResults.update { it + (message.id to result) }
+        }
+    }
+
+    /** Re-run a failed or unconfirmed clock action from its status chip. */
+    fun retryClockAction(messageId: String, context: Context) {
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        runClockAction(message, context)
+    }
 
     init {
         loadHistory()
@@ -153,6 +186,7 @@ class ChatViewModel : ViewModel() {
                             isSending = false
                         )
                     }
+                    runClockAction(assistantMsg, context)
 
                     // Auto-play voice if enabled; fall back to on-device TTS when there's
                     // no cloned-voice audio.
@@ -182,6 +216,7 @@ class ChatViewModel : ViewModel() {
                             isSending = false
                         )
                     }
+                    runClockAction(assistantMsg, context)
                 } catch (fallbackError: Exception) {
                     _uiState.update {
                         it.copy(
@@ -256,6 +291,7 @@ class ChatViewModel : ViewModel() {
             action_proposal = proposal
         )
         _uiState.update { it.copy(messages = it.messages + assistantMsg, isSending = false) }
+        runClockAction(assistantMsg, context)
 
         // No cloned-voice audio came through but autoplay is on — speak on-device.
         if (autoPlay && chunks.isEmpty()) {
@@ -284,6 +320,7 @@ class ChatViewModel : ViewModel() {
             action_proposal = liveResponse.action_proposal
         )
         _uiState.update { it.copy(messages = it.messages + assistantMsg, isSending = false) }
+        runClockAction(assistantMsg, context)
 
         if (_uiState.value.isVoiceAutoPlayEnabled && context != null) {
             if (!liveResponse.audio_base64.isNullOrBlank()) {
