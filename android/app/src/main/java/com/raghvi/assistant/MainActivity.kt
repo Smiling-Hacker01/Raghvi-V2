@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -37,7 +38,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             RaghviAIAssistantTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    RaghviNavGraph(modifier = Modifier.padding(innerPadding))
+                    // Mark the system-bar insets as consumed here, so nested Scaffolds,
+                    // TopAppBars and imePadding() don't apply them a second time.
+                    RaghviNavGraph(
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    )
                 }
             }
         }

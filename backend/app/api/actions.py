@@ -130,6 +130,13 @@ async def confirm_action(
         confirmed=request.confirmed,
         session=session,
     )
+    outcome = None
+    if proposal.action_type == "schedule_meeting":
+        from app.services.communication_service import CommunicationService
+
+        outcome = CommunicationService.describe_meeting_outcome(
+            proposal.status, proposal.parameters or {}
+        )
     return ActionProposalResponse(
         id=str(proposal.id),
         user_id=proposal.user_id,
@@ -140,4 +147,5 @@ async def confirm_action(
         expires_at=proposal.expires_at.isoformat(),
         created_at=proposal.created_at.isoformat(),
         confirmed_at=proposal.confirmed_at.isoformat() if proposal.confirmed_at else None,
+        outcome=outcome,
     )
