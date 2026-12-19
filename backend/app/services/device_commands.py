@@ -435,6 +435,20 @@ def _describe_days(days: list[int]) -> str:
 
 # --- entry point -----------------------------------------------------------------------
 
+# "remind me to…" / "remember to…" ask for a reminder, not a device action.
+_REMINDER_REQUEST = re.compile(
+    r"^\s*(?:please\s+|raghvi,?\s+)?(?:remind\s+me|remember\s+to|yaad\s+dila)", re.IGNORECASE
+)
+
+
+def yields_to_memory_or_reminder(text: str) -> bool:
+    """An explicit remember/forget or a reminder request outranks other commands, so one
+    sentence never triggers two actions ("remember my alarm is at 6" saves a memory; it
+    does not also set an alarm)."""
+    from app.services.memory.commands import parse_memory_command
+
+    return parse_memory_command(text) is not None or _REMINDER_REQUEST.search(text) is not None
+
 
 def parse_device_command(message: str) -> DeviceCommand | None:
     """Return the alarm/timer command in ``message``, or None if it is not one."""
@@ -442,6 +456,8 @@ def parse_device_command(message: str) -> DeviceCommand | None:
         return None
     text = " ".join(message.strip().split())
     low = text.lower()
+    if yields_to_memory_or_reminder(text):
+        return None
 
     mentions_alarm = _has(rf"\b{_ALARM_WORD}|{_ALARM_WORD}", low)
     mentions_timer = _has(rf"\b{_TIMER_WORD}|{_TIMER_WORD}", low)
