@@ -187,16 +187,34 @@ class ChatService:
         # Autonomous Communication Context (Email, WhatsApp, Meetings)
         from app.services.communication_service import CommunicationService
         from app.services.device_commands import parse_device_command
+        from app.services.whatsapp_commands import (
+            parse_whatsapp_command,
+            resolve_whatsapp_command,
+        )
 
         # Alarms/timers run on the phone; recognise them first so a phrase like
         # "alarm for the meeting" is not mistaken for scheduling a meeting.
         device_command = parse_device_command(user_message_content)
+        whatsapp_command = None if device_command else parse_whatsapp_command(user_message_content)
         comm_intent = (
             None
-            if device_command
+            if device_command or whatsapp_command
             else CommunicationService.parse_communication_intent(user_message_content)
         )
         comm_context_str = device_command.prompt_context() if device_command else None
+        action_proposal = device_command.action_dict() if device_command else None
+        if whatsapp_command:
+            try:
+                comm_context_str, action_proposal = await resolve_whatsapp_command(
+                    whatsapp_command, str(user_id), session
+                )
+            except Exception as e:
+                # Say so rather than let the reply guess at messages it never saw.
+                logger.warning(f"WhatsApp lookup failed for user {user_id}: {e}")
+                comm_context_str = (
+                    "[WHATSAPP: LOOKUP FAILED] Tell the user you couldn't check WhatsApp "
+                    "messages right now. Do not guess or claim anything was sent."
+                )
 
         if comm_intent:
             try:
@@ -257,61 +275,6 @@ class ChatService:
                         )
                     else:
                         comm_context_str = "[COMMUNICATION STATUS: No email found to reply to]"
-
-                elif intent_type == "check_whatsapp":
-                    sender = comm_intent.get("sender")
-                    acc_label = comm_intent.get("account_label")
-                    msgs = await CommunicationService.get_whatsapp_messages(
-                        user_id=str(user_id),
-                        sender_name=sender,
-                        account_label_query=acc_label,
-                        session=session,
-                    )
-                    if msgs:
-                        m_list = [
-                            f"- [{m.account_label or 'WhatsApp'}] {m.sender_name}: '{m.body}'"
-                            for m in msgs[:4]
-                        ]
-                        target_acc = acc_label or "all accounts"
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: WHATSAPP MESSAGES FOUND]\n"
-                            f"Messages from {sender or 'contacts'} ({target_acc}):\n"
-                            + "\n".join(m_list)
-                        )
-                    else:
-                        contact_label = sender or "contacts"
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: No new messages from {contact_label}]"
-                        )
-
-                elif intent_type == "reply_whatsapp":
-                    sender = comm_intent.get("sender")
-                    acc_label = comm_intent.get("account_label")
-                    msgs = await CommunicationService.get_whatsapp_messages(
-                        user_id=str(user_id),
-                        sender_name=sender,
-                        account_label_query=acc_label,
-                        session=session,
-                    )
-                    if msgs:
-                        draft = CommunicationService.draft_human_whatsapp_reply(
-                            recent_messages=msgs,
-                            user_instructions=comm_intent.get("instructions"),
-                        )
-                        target = msgs[0]
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: WHATSAPP REPLY DRAFTED]\n"
-                            f"Account: {target.account_label or 'WhatsApp'}\n"
-                            f"Contact: {target.sender_name}\n"
-                            f"Their message: {target.body}\n"
-                            f"Prepared human reply: '{draft}'\n"
-                            f"Action: Tell user what was received and what reply is prepared."
-                        )
-                    else:
-                        contact_name = sender or "contact"
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: No messages from {contact_name} to reply to]"
-                        )
 
                 elif intent_type == "schedule_meeting":
                     from app.services.meeting_time import MeetingTimeError
@@ -494,5 +457,5 @@ class ChatService:
             "emotion": emotion,
             "tokens_used": tokens_used,
             "citations": citations_data,
-            "action_proposal": device_command.action_dict() if device_command else None,
+            "action_proposal": action_proposal,
         }

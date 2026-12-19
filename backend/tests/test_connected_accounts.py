@@ -262,13 +262,14 @@ async def test_intent_parsing_detects_account_targeting():
     assert intent2["type"] == "check_email"
     assert intent2["account_label"] == "personal"
 
-    # Business WhatsApp
-    intent3 = CommunicationService.parse_communication_intent(
-        "Check business whatsapp messages from Acme"
-    )
-    assert intent3 is not None
-    assert intent3["type"] == "check_whatsapp"
-    assert intent3["account_label"] == "business"
+    # Business WhatsApp (WhatsApp requests have their own parser)
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    wa = parse_whatsapp_command("Check business whatsapp messages from Acme")
+    assert wa is not None
+    assert wa.kind == "check"
+    assert wa.contact == "Acme"
+    assert wa.account_label == "business"
 
 
 @pytest.mark.asyncio

@@ -212,29 +212,16 @@ class CommunicationService:
         recent_messages: list[CommunicationItem],
         user_instructions: str | None = None,
     ) -> str:
-        """Draft a casual, 100% human WhatsApp reply (Hindi/Hinglish/English).
+        """Return the reply in the user's own words.
 
-        Sounds like a real person chatting with a friend or colleague.
-        Zero assistant/AI vibes.
+        Raghvi never writes a WhatsApp reply on her own: a canned "10 minute mein pahuchta
+        hoon" would put words in the user's mouth. Without instructions there is nothing to
+        send, so this raises and the caller asks the user what to say.
         """
-        if not recent_messages:
-            return user_instructions or "Haan done, baat karte hain!"
-
-        last_msg = recent_messages[0].body.lower()
-        instructions = user_instructions.strip() if user_instructions else ""
-
-        if instructions:
-            return instructions
-
-        # Natural conversational replies based on context
-        if any(w in last_msg for w in ("kaha", "kahan", "where", "ready")):
-            return "Bas nikal raha hoon, 10 minute mein pahuchta hoon!"
-        if any(w in last_msg for w in ("coffee", "milte", "meet", "plan")):
-            return "Haan bilkul! Shaam ko 5 baje done karte hain, milte hain."
-        if any(w in last_msg for w in ("update", "bheja", "send", "check")):
-            return "Haan maine check kar liya hai, badhiya hai. Shaam tak bhejta hoon!"
-
-        return "Haan bilkul, thodi der mein call karke batata hoon!"
+        text = (user_instructions or "").strip()
+        if not text:
+            raise ValueError("Tell me what you want to say in the reply.")
+        return text
 
     # -------------------------------------------------------------------------
     # 3. Meeting Scheduling
@@ -814,43 +801,6 @@ class CommunicationService:
                     "account_label": account_target,
                     "unread_only": "new" in lower or "unread" in lower,
                 }
-
-        # 3. WhatsApp check or reply
-        if any(k in lower for k in ("whatsapp", "message", "msg", "chat")):
-            account_target = None
-            if any(w in lower for w in ("business", "biz", "company", "work")):
-                account_target = "business"
-            elif "personal" in lower:
-                account_target = "personal"
-
-            sender = None
-            for p in (r"(?:from|ka|ki|to|se)\s+([a-zA-Z0-9]+)", r"([a-zA-Z0-9]+)\s+(?:ne|ka)"):
-                match = re.search(p, text)
-                if match:
-                    cand = match.group(1)
-                    if cand.lower() not in (
-                        "whatsapp",
-                        "message",
-                        "msg",
-                        "new",
-                        "koi",
-                        "any",
-                        "business",
-                        "personal",
-                        "work",
-                    ):
-                        sender = cand
-                        break
-
-            if any(k in lower for k in ("reply", "jawab", "bhej do")):
-                return {
-                    "type": "reply_whatsapp",
-                    "sender": sender,
-                    "account_label": account_target,
-                    "instructions": text,
-                }
-
-            return {"type": "check_whatsapp", "sender": sender, "account_label": account_target}
 
         return None
 

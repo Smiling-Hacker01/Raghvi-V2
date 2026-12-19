@@ -19,6 +19,7 @@ import com.raghvi.assistant.MainActivity
 import com.raghvi.assistant.R
 import com.raghvi.assistant.actions.ActionDispatcher
 import com.raghvi.assistant.actions.ClockActions
+import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
 import kotlinx.coroutines.CoroutineScope
@@ -156,6 +157,16 @@ class RaghviVoiceDaemonService : Service() {
                         RaghviTts.speak(
                             applicationContext,
                             "Notifications are off, so I couldn't set it. Open the app and ask me again."
+                        )
+                    }
+                } else if (proposal?.action_type == "send_whatsapp_message") {
+                    // Never send on a voice command alone: ask for a tap on a notification.
+                    val request = WhatsAppActions.parse(proposal.parameters)
+                    if (request == null || !WhatsAppActions.notifyToConfirm(applicationContext, request)) {
+                        Log.w(TAG, "WhatsApp draft not shown: incomplete or notifications blocked")
+                        RaghviTts.speak(
+                            applicationContext,
+                            "I couldn't show the message to confirm. Open the app and ask me again."
                         )
                     }
                 } else if (proposal != null) {
