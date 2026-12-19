@@ -25,3 +25,6 @@ class ActionProposalResponse(BaseModel):
     expires_at: str
     created_at: str
     confirmed_at: str | None = None
+    outcome: str | None = Field(
+        default=None, description="What actually happened, for actions executed on confirmation"
+    )

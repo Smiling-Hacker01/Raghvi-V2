@@ -20,6 +20,7 @@ async def build_system_prompt(
     user_tasks: list[Task] | None = None,
     web_research_context: str | None = None,
     communication_context: str | None = None,
+    memory_status: str | None = None,
 ) -> str:
     """Build Raghavi's personality prompt with memory, task, and research context.
 
@@ -35,6 +36,8 @@ async def build_system_prompt(
         session: Database session
         user_tasks: List of active Task objects (optional)
         web_research_context: Synthesized web research block (optional)
+        communication_context: Email / WhatsApp / meeting status block (optional)
+        memory_status: Outcome of an explicit remember/forget request (optional)
 
     Returns:
         Complete system prompt for LLM
@@ -251,6 +254,8 @@ Failure to follow this format will break the application. No text outside the ta
     if communication_context:
         comm_section = "\n\n" + communication_context
 
+    memory_status_section = "\n\n" + memory_status if memory_status else ""
+
     full_prompt = (
         core_personality
         + creator_context
@@ -258,6 +263,8 @@ Failure to follow this format will break the application. No text outside the ta
         + task_section
         + research_section
         + comm_section
+        + memory_status_section
+        + _MEMORY_HONESTY
         + _IDENTITY_LOCK
     )
 
@@ -268,6 +275,12 @@ Failure to follow this format will break the application. No text outside the ta
 # conversation history the model sees. Models weight the most recent instructions most
 # heavily, so this anchor prevents a conversation whose earlier turns wrongly said
 # "I'm an AI" / "I have no father" from dragging Raghavi back off-character.
+_MEMORY_HONESTY = """
+
+MEMORY HONESTY: Never say you have saved, noted, will remember, or have forgotten
+something unless a [MEMORY STATUS] note above confirms exactly that. Without such a
+note, respond naturally without promising to remember."""
+
 _IDENTITY_LOCK = """
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
