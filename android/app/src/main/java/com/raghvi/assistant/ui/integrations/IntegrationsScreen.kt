@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -24,8 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ConnectedAccount
 import com.raghvi.assistant.network.friendlyError
@@ -46,19 +50,73 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var accounts by remember { mutableStateOf<List<ConnectedAccount>>(emptyList()) }
+    var accountsState by remember { mutableStateOf<AccountsState>(AccountsState.Loading) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
+    var pendingDisconnect by remember { mutableStateOf<ConnectedAccount?>(null) }
 
     suspend fun refreshAccounts() {
-        try {
-            accounts = ApiClient.authApi.getConnectedAccounts()
-        } catch (e: Exception) {
-            statusMessage = friendlyError(e, "We couldn't load your connected accounts.")
+        val result = runCatching { ApiClient.authApi.getConnectedAccounts() }
+        result.exceptionOrNull()?.let {
+            statusMessage = friendlyError(it, "We couldn't load your connected accounts.")
+        }
+        accountsState = accountsAfterRefresh(accountsState, result) {
+            friendlyError(it, "We couldn't load your connected accounts.")
         }
     }
 
-    LaunchedEffect(Unit) { refreshAccounts() }
+    fun startGoogleSignIn() {
+        scope.launch {
+            try {
+                val auth = ApiClient.authApi.getGoogleOAuthAuthorizeUrl()
+                if (!auth.configured) {
+                    statusMessage = "Google sign-in isn't set up on the server yet."
+                    return@launch
+                }
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(auth.authorization_url))
+                        .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                )
+            } catch (e: Exception) {
+                statusMessage = friendlyError(e, "We couldn't open Google sign-in. Please try again.")
+            }
+        }
+    }
+
+    // Google sign-in finishes in the browser, so re-read the backend every time the user
+    // comes back to this screen; the list only ever shows what the backend holds.
+    LifecycleResumeEffect(Unit) {
+        scope.launch { refreshAccounts() }
+        onPauseOrDispose { }
+    }
+
+    pendingDisconnect?.let { account ->
+        AlertDialog(
+            onDismissRequest = { pendingDisconnect = null },
+            title = { Text("Disconnect ${account.identifier.ifBlank { account.account_label }}?") },
+            text = { Text("Raghvi will stop reading and sending email from this account.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDisconnect = null
+                    scope.launch {
+                        isBusy = true
+                        try {
+                            ApiClient.authApi.disconnectConnectedAccount(account.id)
+                            statusMessage = "Disconnected ${account.identifier.ifBlank { account.account_label }}."
+                        } catch (e: Exception) {
+                            statusMessage = friendlyError(e, "We couldn't disconnect that account.")
+                        } finally {
+                            refreshAccounts()
+                            isBusy = false
+                        }
+                    }
+                }) { Text("Disconnect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDisconnect = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -81,30 +139,57 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
         ) {
             Text("Connected accounts", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            if (accounts.isEmpty()) {
-                Text(
-                    "No accounts connected yet. Connect Gmail below.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                accounts.forEach { account ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(account.account_label, style = MaterialTheme.typography.bodyLarge)
-                            account.email_address?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(
-                                if (account.is_active) "Active" else "Inactive",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+            when (val state = accountsState) {
+                AccountsState.Loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                is AccountsState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        accountsState = AccountsState.Loading
+                        scope.launch { refreshAccounts() }
+                    }) { Text("Retry") }
+                }
+                is AccountsState.Loaded -> if (state.accounts.isEmpty()) {
+                    Text(
+                        "No accounts connected yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    state.accounts.forEach { account ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        account.identifier.ifBlank { account.account_label },
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Text(
+                                        "${account.account_label} · " +
+                                            if (account.is_active) "Connected" else "Inactive",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { pendingDisconnect = account },
+                                    enabled = !isBusy
+                                ) {
+                                    Text("Disconnect", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }
@@ -112,25 +197,33 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
 
             Spacer(Modifier.height(20.dp))
 
-            IntegrationRow(
-                title = "Google Workspace (Gmail & Meet)",
-                subtitle = "Link your Google account for email sync and meeting scheduling.",
-                actionLabel = "Connect",
-                enabled = !isBusy,
-                onAction = {
-                    scope.launch {
-                        try {
-                            val auth = ApiClient.authApi.getGoogleOAuthAuthorizeUrl()
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(auth.authorization_url))
-                                    .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                            )
-                        } catch (e: Exception) {
-                            statusMessage = "We couldn't open Google sign-in. Please try again."
-                        }
-                    }
-                }
-            )
+            when (val google = googleRowState(accountsState)) {
+                GoogleRowState.Checking, GoogleRowState.CouldNotCheck -> IntegrationRow(
+                    title = "Google Workspace (Gmail & Meet)",
+                    subtitle = if (google == GoogleRowState.Checking) "Checking your Google connection…"
+                    else "We couldn't check your Google connection.",
+                    actionLabel = "Connect",
+                    // Unknown state: never offer "Connect" as if nothing were connected.
+                    enabled = false,
+                    onAction = {}
+                )
+                GoogleRowState.NotConnected -> IntegrationRow(
+                    title = "Google Workspace (Gmail & Meet)",
+                    subtitle = "Link your Google account for email sync and meeting scheduling.",
+                    actionLabel = "Connect",
+                    enabled = !isBusy,
+                    onAction = ::startGoogleSignIn
+                )
+                is GoogleRowState.Connected -> IntegrationRow(
+                    title = "Google Workspace (Gmail & Meet)",
+                    subtitle = "Connected as ${google.emails.joinToString(", ")}. " +
+                        "Reconnect if Raghvi loses access, or to add another account.",
+                    actionLabel = "Reconnect",
+                    enabled = !isBusy,
+                    primary = false,
+                    onAction = ::startGoogleSignIn
+                )
+            }
 
             IntegrationRow(
                 title = "Outlook",
