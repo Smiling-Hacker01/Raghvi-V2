@@ -113,6 +113,7 @@ fun ChatScreen(
     chatViewModel: ChatViewModel = viewModel()
 ) {
     val uiState by chatViewModel.uiState.collectAsState()
+    val meetingStates by chatViewModel.meetingStates.collectAsState()
     val clockResults by chatViewModel.clockResults.collectAsState()
     val whatsAppResults by chatViewModel.whatsAppResults.collectAsState()
     // When the keyboard is open we hide the bottom nav and lift the composer above the
@@ -342,7 +343,11 @@ fun ChatScreen(
                                     } else if (message.audio_base64 != null) {
                                         chatViewModel.playMessageAudio(context, message.id, message.audio_base64)
                                     }
-                                }
+                                },
+                                meetingState = message.action_proposal
+                                    ?.let { it.proposal_id ?: it.id }
+                                    ?.let { meetingStates[it] },
+                                onConfirmMeeting = chatViewModel::confirmMeeting
                             )
                         }
 
@@ -538,7 +543,9 @@ fun MessageBubble(
     onRetryClock: () -> Unit = {},
     whatsAppResult: com.raghvi.assistant.actions.WhatsAppActions.Result? = null,
     onSendWhatsApp: () -> Unit = {},
-    onToggleAudio: () -> Unit = {}
+    onToggleAudio: () -> Unit = {},
+    meetingState: MeetingCardState? = null,
+    onConfirmMeeting: (String) -> Unit = {}
 ) {
     val isUser = message.role.equals("user", ignoreCase = true)
     Row(
@@ -581,7 +588,11 @@ fun MessageBubble(
                 } else if (message.action_proposal.action_type == "send_whatsapp_message") {
                     WhatsAppDraftCard(message.action_proposal, whatsAppResult, onSendWhatsApp)
                 } else {
-                    ActionProposalCard(action = message.action_proposal)
+                    ActionProposalCard(
+                        action = message.action_proposal,
+                        meetingState = meetingState,
+                        onConfirmMeeting = onConfirmMeeting
+                    )
                 }
             }
 
@@ -632,10 +643,22 @@ fun MessageBubble(
     }
 }
 
+private fun openLink(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        )
+    } catch (e: Exception) {
+        Toast.makeText(context, "We couldn't open that link.", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 fun ActionProposalCard(
     action: ActionProposalPayload,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    meetingState: MeetingCardState? = null,
+    onConfirmMeeting: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var isDispatched by remember { mutableStateOf(false) }
@@ -656,10 +679,17 @@ fun ActionProposalCard(
         Column(modifier = Modifier.padding(14.dp)) {
             when (action.action_type) {
                 "schedule_meeting", "create_calendar_event" -> {
-                    val title = action.parameters["title"]?.jsonPrimitive?.content ?: "Google Meet Meeting"
-                    val date = action.parameters["date"]?.jsonPrimitive?.content ?: ""
-                    val time = action.parameters["time"]?.jsonPrimitive?.content ?: action.parameters["start_time"]?.jsonPrimitive?.content ?: ""
-                    val meetLink = action.meet_link ?: action.parameters["meet_link"]?.jsonPrimitive?.content
+                    val params = action.parameters
+                    val title = params.stringParam("title") ?: "Meeting"
+                    val whenText = params.stringParam("when") ?: listOfNotNull(
+                        params.stringParam("date"),
+                        params.stringParam("start_time") ?: params.stringParam("time")
+                    ).joinToString(" ")
+                    val attendees = (params["attendees"] as? kotlinx.serialization.json.JsonArray)
+                        ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf(String::isNotBlank) }
+                        .orEmpty()
+                    val proposalId = action.proposal_id ?: action.id
+                    val state = meetingState ?: initialMeetingCardState(action.status, params)
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -670,7 +700,7 @@ fun ActionProposalCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            "Google Meet Invitation",
+                            "Meeting",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
@@ -682,63 +712,78 @@ fun ActionProposalCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (date.isNotBlank() || time.isNotBlank()) {
+                    if (whenText.isNotBlank()) {
                         Text(
-                            "⏰ $date $time".trim(),
+                            "⏰ $whenText",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (!meetLink.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "🔗 $meetLink",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Text(
+                        if (attendees.isEmpty()) "Just you" else "With ${attendees.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (!meetLink.isNullOrBlank()) {
+
+                    when (state) {
+                        MeetingCardState.AwaitingConfirmation, MeetingCardState.Sending -> {
+                            val sending = state == MeetingCardState.Sending
+                            Text(
+                                "Nothing has been sent yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Button(
-                                onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(meetLink)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, "We couldn't open the meeting link.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary
-                                )
+                                onClick = { proposalId?.let(onConfirmMeeting) },
+                                enabled = !sending && proposalId != null,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Join Meet", fontSize = 12.sp)
+                                if (sending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Sending…", fontSize = 12.sp)
+                                } else {
+                                    Text("Confirm & send invites", fontSize = 12.sp)
+                                }
                             }
                         }
-                        Button(
-                            onClick = {
-                                val res = ActionDispatcher.dispatchAction(context, "schedule_meeting", action.parameters)
-                                isDispatched = res.isSuccess
-                                Toast.makeText(
-                                    context,
-                                    if (res.isSuccess) "Opened your calendar" else res.exceptionOrNull()?.message ?: "We couldn't open your calendar.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDispatched) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = if (isDispatched) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimaryContainer
+
+                        is MeetingCardState.Finished -> {
+                            Text(
+                                state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.succeeded) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.error
                             )
-                        ) {
-                            Text(if (isDispatched) "Added ✓" else "Add Calendar", fontSize = 12.sp)
+                            if (state.meetLink != null || state.eventLink != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    state.meetLink?.let { link ->
+                                        Button(
+                                            onClick = { openLink(context, link) },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Join Meet", fontSize = 12.sp)
+                                        }
+                                    }
+                                    state.eventLink?.let { link ->
+                                        OutlinedButton(
+                                            onClick = { openLink(context, link) },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Open in Calendar", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

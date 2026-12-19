@@ -447,22 +447,25 @@ def test_send_real_email_via_smtp():
 async def test_communication_send_meeting_invitations():
     user_id = str(uuid4())
     mock_session = AsyncMock()
+    future = (datetime.now(UTC) + timedelta(days=7)).date().isoformat()
 
-    # Empty attendees
+    # No connected oauth account
+    mock_result = MagicMock()
+    mock_result.all.return_value = []
+    mock_session.scalars = AsyncMock(return_value=mock_result)
+
+    # Empty attendees: nothing sent, and no calendar access is reported honestly
     res_empty = await CommunicationService.send_meeting_invitations(
         user_id=user_id,
         title="Quick Sync",
-        date="2026-10-20",
+        date=future,
         start_time="11:00 AM",
         attendees=[],
         session=mock_session,
     )
     assert res_empty["sent_to"] == []
-
-    # Mock no connected oauth account and fallback to smtp
-    mock_result = MagicMock()
-    mock_result.all.return_value = []
-    mock_session.scalars = AsyncMock(return_value=mock_result)
+    assert res_empty["calendar_created"] is False
+    assert res_empty["meet_link"] is None
 
     with patch(
         "app.services.communication_service.CommunicationService.send_real_email_via_smtp",
@@ -471,13 +474,14 @@ async def test_communication_send_meeting_invitations():
         res = await CommunicationService.send_meeting_invitations(
             user_id=user_id,
             title="Sprint Planning",
-            date="2026-10-20",
+            date=future,
             start_time="11:00 AM",
             attendees=["team@example.com"],
             session=mock_session,
         )
         assert "team@example.com" in res["sent_to"]
-        assert "meet_link" in res
+        # No calendar event was created, so there must be no (made-up) Meet link.
+        assert res["meet_link"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -567,7 +571,14 @@ async def test_action_service_lifecycle_and_hooks():
 
     with patch(
         "app.services.communication_service.CommunicationService.send_meeting_invitations",
-        AsyncMock(return_value={"meet_link": "https://meet.google.com/abc-defg-hij"}),
+        AsyncMock(
+            return_value={
+                "meet_link": "https://meet.google.com/abc-defg-hij",
+                "calendar_created": True,
+                "sent_to": ["test@example.com"],
+                "failed_to": [],
+            }
+        ),
     ):
         confirmed = await ActionService.confirm_action(
             user_id=user_id,

@@ -332,3 +332,37 @@ async def test_live_voice_returns_timer_action(
     assert action["action_type"] == "set_timer"
     assert action["parameters"] == {"seconds": 600}
     assert "[DEVICE ACTION: SET_TIMER]" in (_StubGemini.last_system_prompt or "")
+
+
+@pytest.mark.asyncio
+async def test_chat_send_returns_meeting_card_for_confirmation(
+    client: AsyncClient, auth_headers: dict
+):
+    """/chat/send carries the meeting proposal too, so the confirm card shows in text chat."""
+    ai = _mock_ai()
+    with patch("app.services.chat.get_ai_client", return_value=ai):
+        resp = await client.post(
+            "/chat/send",
+            headers=auth_headers,
+            json={"content": "schedule a meeting with rahul@example.com on 2099-03-10 at 4 pm"},
+        )
+    assert resp.status_code == 200, resp.text
+    action = resp.json()["action_proposal"]
+    assert action["action_type"] == "schedule_meeting"
+    assert action["proposal_id"]
+    assert action["meet_link"] is None  # only a real Calendar event can give one
+    assert "rahul@example.com" in action["parameters"]["attendees"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "remember that my alarm should be at 6 am",
+        "remember my gym timer is 45 minutes",
+        "remind me to set an alarm",
+        "remember to set a timer for the cake",
+    ],
+)
+def test_memory_and_reminder_requests_are_not_also_device_actions(text):
+    # One sentence must never trigger two actions (save a memory AND set an alarm).
+    assert parse_device_command(text) is None

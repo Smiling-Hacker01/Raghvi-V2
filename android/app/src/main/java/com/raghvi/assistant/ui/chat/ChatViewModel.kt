@@ -3,6 +3,7 @@ package com.raghvi.assistant.ui.chat
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.raghvi.assistant.network.ActionConfirmationRequest
 import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.actions.ClockActions.ClockResult
 import com.raghvi.assistant.actions.WhatsAppActions
@@ -41,6 +42,41 @@ data class ChatUiState(
 class ChatViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    // Meeting cards confirmed on this screen, by proposal id. Kept here (not in the
+    // card) so the result survives the card scrolling out of the list and back.
+    private val _meetingStates = MutableStateFlow<Map<String, MeetingCardState>>(emptyMap())
+    val meetingStates: StateFlow<Map<String, MeetingCardState>> = _meetingStates.asStateFlow()
+
+    /** Ask the backend to create the event and send invitations, then show what happened. */
+    fun confirmMeeting(proposalId: String) {
+        if (_meetingStates.value[proposalId] == MeetingCardState.Sending) return
+        _meetingStates.update { it + (proposalId to MeetingCardState.Sending) }
+        viewModelScope.launch {
+            val state = try {
+                meetingResultState(
+                    ApiClient.authApi.confirmAction(proposalId, ActionConfirmationRequest(confirmed = true))
+                )
+            } catch (e: java.io.InterruptedIOException) {
+                // The request may have reached the backend, so the outcome is unknown.
+                MeetingCardState.Finished(
+                    succeeded = false,
+                    message = "We didn't hear back in time, so the invitations may or may not " +
+                        "have gone out. Check your Google Calendar before trying again.",
+                    meetLink = null,
+                    eventLink = null
+                )
+            } catch (e: Exception) {
+                MeetingCardState.Finished(
+                    succeeded = false,
+                    message = friendlyError(e, "We couldn't reach Raghvi to send the invitations."),
+                    meetLink = null,
+                    eventLink = null
+                )
+            }
+            _meetingStates.update { it + (proposalId to state) }
+        }
+    }
 
     // Outcome of alarm/timer actions run on this phone, keyed by assistant message id.
     private val _clockResults = MutableStateFlow<Map<String, ClockResult>>(emptyMap())

@@ -563,6 +563,9 @@ interface RaghviApiService {
     @GET("/connected-accounts")
     suspend fun getConnectedAccounts(): List<ConnectedAccount>
 
+    @DELETE("/connected-accounts/{id}")
+    suspend fun disconnectConnectedAccount(@Path("id") id: String): DisconnectAccountResponse
+
     @GET("/connected-accounts/oauth/google/authorize")
     suspend fun getGoogleOAuthAuthorizeUrl(
         @Query("account_label") accountLabel: String = "Personal Gmail"
@@ -672,7 +675,9 @@ data class ActionProposalResponse(
     val description: String? = null,
     val expires_at: String,
     val created_at: String,
-    val confirmed_at: String? = null
+    val confirmed_at: String? = null,
+    // What actually happened when a confirmed action executed (e.g. who was invited).
+    val outcome: String? = null
 )
 
 @Serializable
@@ -756,9 +761,17 @@ data class ConnectedAccount(
     val id: String,
     val account_type: String,
     val account_label: String,
-    val email_address: String? = null,
+    val provider: String = "",
+    // The connected address, e.g. the Gmail address Google confirmed.
+    val identifier: String = "",
     val is_active: Boolean = true,
     val last_synced_at: String? = null
+)
+
+@Serializable
+data class DisconnectAccountResponse(
+    val status: String,
+    val account_id: String
 )
 
 @Serializable

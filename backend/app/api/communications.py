@@ -232,15 +232,20 @@ async def schedule_meeting(
     session: DbSession,
 ) -> dict[str, Any]:
     """Schedule meeting on specific day and time, and invite participants."""
-    proposal = await CommunicationService.schedule_meeting_action(
-        user_id=str(current_user.id),
-        title=request.title,
-        date=request.date,
-        start_time=request.time,
-        attendees=request.attendees,
-        description=request.description,
-        session=session,
-    )
+    from app.services.meeting_time import MeetingTimeError
+
+    try:
+        proposal = await CommunicationService.schedule_meeting_action(
+            user_id=str(current_user.id),
+            title=request.title,
+            date=request.date,
+            start_time=request.time,
+            attendees=request.attendees,
+            description=request.description,
+            session=session,
+        )
+    except MeetingTimeError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
 
     if request.auto_confirm:
         from app.services.action_service import ActionService
@@ -252,39 +257,26 @@ async def schedule_meeting(
             session=session,
         )
         params = confirmed_prop.parameters or {}
-        meet_link = params.get("meet_link")
-        cal_created = params.get("calendar_created", False)
-        reauth_needed = params.get("requires_calendar_reauth", False)
-
-        attendees_str = ", ".join(request.attendees)
-        msg = (
-            f"Meeting scheduled! Google Meet link: {meet_link}. "
-            f"Calendar invite emails sent to {attendees_str}."
-        )
-        if cal_created:
-            msg += " Direct Google Calendar event created."
-        elif reauth_needed:
-            msg += (
-                " (Note: Direct Google Calendar sync requires calendar scope re-authorization; "
-                "calendar invite email with RSVP was sent via Gmail)."
-            )
-
         return {
             "proposal_id": str(confirmed_prop.id),
             "status": confirmed_prop.status,
             "description": confirmed_prop.description,
-            "meet_link": meet_link,
-            "calendar_created": cal_created,
-            "requires_calendar_reauth": reauth_needed,
-            "message": msg,
+            "meet_link": params.get("meet_link"),
+            "event_link": params.get("event_link"),
+            "calendar_created": params.get("calendar_created", False),
+            "requires_calendar_reauth": params.get("requires_calendar_reauth", False),
+            "sent_to": params.get("sent_to", []),
+            "failed_to": params.get("failed_to", []),
+            "no_email": params.get("no_email", []),
+            "error": params.get("error"),
+            "message": CommunicationService.describe_meeting_outcome(confirmed_prop.status, params),
         }
 
-    meet_link = (proposal.parameters or {}).get("meet_link")
     return {
         "proposal_id": str(proposal.id),
         "status": proposal.status,
         "description": proposal.description,
-        "meet_link": meet_link,
+        "meet_link": None,
         "action_required": (
             f"Action proposal created and awaiting confirmation. "
             f'Call POST /actions/{proposal.id}/confirm with {{"confirmed": true}} '

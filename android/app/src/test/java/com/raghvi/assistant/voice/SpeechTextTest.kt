@@ -42,6 +42,42 @@ class SpeechTextTest {
     }
 
     @Test
+    fun speaksEmailsAndUrlsInsteadOfDroppingThem() {
+        assertEquals(
+            "Mail rahul dot k at example dot com or visit google dot com now.",
+            SpeechText.clean("Mail rahul.k@example.com or visit https://www.google.com/search?q=1 now."),
+        )
+        assertEquals("Open example dot co dot in", SpeechText.clean("Open example.co.in"))
+    }
+
+    @Test
+    fun speaksCurrencyPercentAndAmpersand() {
+        assertEquals(
+            "Pay 500 rupees, 20 dollars and 200 rupees at 50 percent off",
+            SpeechText.clean("Pay ₹500, \$20 & Rs. 200 at 50% off"),
+        )
+    }
+
+    @Test
+    fun speaksCodeNamesMathsAndMentions() {
+        assertEquals("C plus plus and C sharp", SpeechText.clean("C++ & C#"))
+        assertEquals("2 plus 2 equals 4", SpeechText.clean("2 + 2 = 4"))
+        assertEquals("ask at dev team about max retry count", SpeechText.clean("ask @dev_team about max_retry_count"))
+    }
+
+    @Test
+    fun comparisonIsNotMistakenForATag() {
+        val out = SpeechText.clean("5 < 10 and 20 > 3")
+        assertTrue(out.contains("10 and 20"))
+    }
+
+    @Test
+    fun leavesNoSpeakableSymbols() {
+        val out = SpeechText.clean("Done! (really) [ok] {x} | ~ ^ ≈ #tag *star*")
+        assertFalse(out.any { it in "*_~|\\^#=+<>{}[]()@%$€£₹°•" })
+    }
+
+        @Test
     fun emptyAfterStrippingReturnsEmpty() {
         assertEquals("", SpeechText.clean("🎉🔥😊"))
     }
