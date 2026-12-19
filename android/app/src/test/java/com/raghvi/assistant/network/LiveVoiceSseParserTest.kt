@@ -49,6 +49,12 @@ class LiveVoiceSseParserTest {
     }
 
     @Test
+    fun parsesFinalErrorEvent() {
+        val e = LiveVoiceSseParser.parse("error", """{"detail":"no reply","retryable":false}""")
+        assertEquals(LiveVoiceEvent.Error("no reply", retryable = false), e)
+    }
+
+    @Test
     fun parsesErrorEvent() {
         val e = LiveVoiceSseParser.parse("error", """{"detail":"boom"}""")
         assertTrue(e is LiveVoiceEvent.Error)

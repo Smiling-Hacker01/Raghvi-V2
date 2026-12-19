@@ -107,7 +107,13 @@ async def test_signup_login_and_me(client: httpx.AsyncClient) -> None:
     assert missing_token.status_code == 401
 
 
-async def test_refresh_rotates_token_and_logout_revokes(client: httpx.AsyncClient) -> None:
+async def test_refresh_rotates_token_and_logout_revokes(
+    client: httpx.AsyncClient, monkeypatch
+) -> None:
+    from app.core.config import get_settings
+
+    # No reuse grace here: a replaced token is refused at once.
+    monkeypatch.setattr(get_settings(), "refresh_token_reuse_grace_seconds", -1)
     signup = await client.post(
         "/auth/signup",
         json={
@@ -179,3 +185,39 @@ async def test_refresh_tokens_are_stored_hashed(client: httpx.AsyncClient) -> No
         assert token_record.token_hash != plaintext_refresh_token
         assert len(token_record.token_hash) == 64
         break
+
+
+async def test_refresh_response_lost_on_the_way_does_not_log_the_phone_out(
+    client: httpx.AsyncClient,
+) -> None:
+    """The server rotated the token but the phone never got the reply: presenting the old
+    token again moments later still works, once the grace window allows it."""
+    signup = await client.post(
+        "/auth/signup",
+        json={"username": "flaky", "email": "flaky@example.com", "password": "super-secret-pw"},
+    )
+    old = signup.json()["refresh_token"]
+    first = await client.post("/auth/refresh", json={"refresh_token": old})
+    assert first.status_code == 200
+
+    retry = await client.post("/auth/refresh", json={"refresh_token": old})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["refresh_token"] not in (old, first.json()["refresh_token"])
+
+    # The newest token keeps working normally.
+    newest = await client.post(
+        "/auth/refresh", json={"refresh_token": retry.json()["refresh_token"]}
+    )
+    assert newest.status_code == 200
+
+
+async def test_logged_out_token_gets_no_grace(client: httpx.AsyncClient) -> None:
+    signup = await client.post(
+        "/auth/signup",
+        json={"username": "leaver", "email": "leaver@example.com", "password": "super-secret-pw"},
+    )
+    token = signup.json()["refresh_token"]
+    assert (await client.post("/auth/logout", json={"refresh_token": token})).status_code == 204
+    again = await client.post("/auth/refresh", json={"refresh_token": token})
+    assert again.status_code == 401
+    assert again.json()["detail"] == "Token revoked"

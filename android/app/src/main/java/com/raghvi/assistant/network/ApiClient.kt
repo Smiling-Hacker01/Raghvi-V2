@@ -27,13 +27,20 @@ object ApiClient {
 
     private lateinit var tokenManager: TokenManager
 
+    /** Set by the screen that can show the login page; called when the session is over. */
+    @Volatile
     var onAuthenticationRequired: (() -> Unit)? = null
 
-    fun initialize(context: Context, onAuthenticationRequired: (() -> Unit)? = null) {
+    /**
+     * Safe to call more than once. It never touches [onAuthenticationRequired]: it used to
+     * reset it to null, so a session that ended later left the user on a screen where
+     * every request failed with 401 and nothing sent them to sign in again.
+     */
+    @Synchronized
+    fun initialize(context: Context) {
         if (!::tokenManager.isInitialized) {
             tokenManager = TokenManager(context.applicationContext)
         }
-        this.onAuthenticationRequired = onAuthenticationRequired
     }
 
     fun tokens(): TokenManager {
@@ -63,7 +70,7 @@ object ApiClient {
             .addInterceptor(
                 AuthInterceptor(
                     tokenStore = tokens(),
-                    refreshApi = lazy { refreshApi },
+                    refresh = { request -> refreshApi.refresh(request) },
                     onAuthenticationRequired = {
                         onAuthenticationRequired?.invoke()
                     }

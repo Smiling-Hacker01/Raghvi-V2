@@ -412,8 +412,38 @@ class LiveGeminiVoiceRequest(BaseModel):
     message: str
     mode: str = "chat"  # "chat" (talk with Raghvi) or "translate" (transliterate input)
     history: list[dict[str, str]] = []
-    sidecar_url: str | None = None
+    # A client-supplied voice "sidecar_url" used to be accepted here; the server would POST
+    # to any URL it was given. Only the configured endpoint is used now; extra fields are
+    # ignored for older app versions.
     speed: float = 1.0
+
+
+# Same history window as POST /chat/send, so voice and text Raghvi remember the same things.
+LIVE_HISTORY_LIMIT = 15
+LIVE_REPLY_FAILED = "I couldn't think of a reply just now. Please try again in a moment."
+
+
+async def _live_reply(messages: list[dict[str, str]], system_prompt: str) -> str:
+    """Raghvi's reply for a live turn: Gemini first, then the same provider failover chain
+    as POST /chat/send. Raises AIProviderFailureError/AIConfigurationError if all fail;
+    never substitutes a canned line, which would read as Raghvi forgetting everything."""
+    from app.services.ai.client import get_ai_client
+    from app.services.ai.providers.gemini import GeminiAdapter
+
+    try:
+        reply, _ = await GeminiAdapter().send_message(
+            messages=messages, system_prompt=system_prompt, max_tokens=800, temperature=0.7
+        )
+        if reply and reply.strip():
+            return reply
+        logger.warning("Live Gemini returned an empty reply; failing over")
+    except Exception as e:
+        logger.warning(f"Live Gemini call failed, failing over: {e}")
+    reply, _tokens, provider = await get_ai_client().send_message(
+        messages=messages, system_prompt=system_prompt, max_tokens=800, temperature=0.7
+    )
+    logger.info(f"Live reply served by fallback provider {provider}")
+    return reply
 
 
 async def _resolve_comm_context(
@@ -638,7 +668,7 @@ async def live_gemini_voice(
     import httpx
 
     from app.core.config import get_settings
-    from app.services.ai.providers.gemini import GeminiAdapter
+    from app.services.ai.errors import AIConfigurationError, AIProviderFailureError
     from app.services.voice.text_normalizer import clean_text_for_speech
 
     msg = request.message.strip()
@@ -650,9 +680,7 @@ async def live_gemini_voice(
 
     user_id = str(current_user.id)
     settings = get_settings()
-    sidecar_url = (request.sidecar_url or settings.indicf5_endpoint_url or "").rstrip("/")
-
-    adapter = GeminiAdapter()
+    sidecar_url = (settings.indicf5_endpoint_url or "").rstrip("/")
 
     memory_result = None
     if request.mode != "translate":
@@ -678,22 +706,22 @@ async def live_gemini_voice(
     conversation = None
     if request.mode != "translate":
         conversation = await ChatService.get_or_create_conversation(current_user.id, session)
-        recent = await ChatService.get_recent_messages(conversation.id, limit=10, session=session)
+        recent = await ChatService.get_recent_messages(
+            conversation.id, limit=LIVE_HISTORY_LIMIT, session=session
+        )
         messages = [{"role": m["role"], "content": m["content"]} for m in recent]
     else:
         messages = list(request.history)
     messages.append({"role": "user", "content": msg})
 
     try:
-        reply_text, _ = await adapter.send_message(
-            messages=messages,
-            system_prompt=system_prompt,
-            max_tokens=800,
-            temperature=0.7,
-        )
-    except Exception as e:
-        logger.error(f"Live Gemini API call failed: {e}")
-        reply_text = "अरे यार! मैं राघवी हूँ... बोलो, क्या चल रहा है?"
+        reply_text = await _live_reply(messages, system_prompt)
+    except (AIProviderFailureError, AIConfigurationError) as e:
+        # Say so instead of inventing a reply; nothing is stored for this turn.
+        logger.error(f"Live reply failed on every provider: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=LIVE_REPLY_FAILED
+        ) from e
 
     # The persona prompt replies in <emotion>/<voice_text>/<chat_text>; pull out the
     # spoken (Devanagari) part for TTS and the chat part for display.
@@ -825,6 +853,7 @@ async def live_gemini_voice_stream(
     import base64
     import json
 
+    from app.services.ai.errors import AIConfigurationError, AIProviderFailureError
     from app.services.ai.providers.gemini import GeminiAdapter
     from app.services.subscription_service import SubscriptionService
     from app.services.voice.providers.base import VoiceSynthesisRequest
@@ -867,7 +896,9 @@ async def live_gemini_voice_stream(
     conversation = None
     if not is_translate:
         conversation = await ChatService.get_or_create_conversation(current_user.id, session)
-        recent = await ChatService.get_recent_messages(conversation.id, limit=10, session=session)
+        recent = await ChatService.get_recent_messages(
+            conversation.id, limit=LIVE_HISTORY_LIMIT, session=session
+        )
         messages = [{"role": m["role"], "content": m["content"]} for m in recent]
     else:
         messages = list(request.history)
@@ -921,13 +952,20 @@ async def live_gemini_voice_stream(
             logger.error(f"Live Gemini stream failed: {e}")
             stream_failed = True
 
+        if not streamer.raw.strip():
+            # Nothing streamed: get the whole reply from the provider failover chain.
+            try:
+                streamer.feed(await _live_reply(messages, system_prompt))
+            except (AIProviderFailureError, AIConfigurationError) as e:
+                logger.error(f"Live reply failed on every provider: {e}")
+                # The request's side effects already ran, so the app must not resend it.
+                yield _sse("error", {"detail": LIVE_REPLY_FAILED, "retryable": False})
+                return
+        elif stream_failed:
+            logger.warning("Live stream broke mid-reply; keeping the part that arrived")
+
         raw = streamer.raw
-        if stream_failed and not raw.strip():
-            # Nothing usable streamed — fall back to a warm one-liner.
-            fallback = "अरे यार! मैं राघवी हूँ... बोलो, क्या चल रहा है?"
-            display_text = fallback
-            spoken_source = fallback
-        elif is_translate:
+        if is_translate:
             display_text = raw.strip()
             spoken_source = raw.strip()
         else:
