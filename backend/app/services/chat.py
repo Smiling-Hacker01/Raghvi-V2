@@ -186,9 +186,17 @@ class ChatService:
 
         # Autonomous Communication Context (Email, WhatsApp, Meetings)
         from app.services.communication_service import CommunicationService
+        from app.services.device_commands import parse_device_command
 
-        comm_intent = CommunicationService.parse_communication_intent(user_message_content)
-        comm_context_str = None
+        # Alarms/timers run on the phone; recognise them first so a phrase like
+        # "alarm for the meeting" is not mistaken for scheduling a meeting.
+        device_command = parse_device_command(user_message_content)
+        comm_intent = (
+            None
+            if device_command
+            else CommunicationService.parse_communication_intent(user_message_content)
+        )
+        comm_context_str = device_command.prompt_context() if device_command else None
 
         if comm_intent:
             try:
@@ -486,4 +494,5 @@ class ChatService:
             "emotion": emotion,
             "tokens_used": tokens_used,
             "citations": citations_data,
+            "action_proposal": device_command.action_dict() if device_command else None,
         }

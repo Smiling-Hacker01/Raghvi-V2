@@ -28,6 +28,10 @@ class ChatSendResponse(BaseModel):
     voice_text: str | None = None
     emotion: str | None = None
     citations: list[dict] = Field(default_factory=list, description="Verified web search citations")
+    action_proposal: dict | None = Field(
+        default=None,
+        description="Action for the app to run, e.g. a set_alarm/set_timer device action",
+    )
     # Note: Never expose "provider_used" - that's internal only
 
 
