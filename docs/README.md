@@ -66,6 +66,7 @@ This directory contains all project documentation organized by category.
 | [ADR-012](03-decisions/ADR-012-data-retention-deletion-export-and-life-cycle.md) | Data Retention & Lifecycle | Accepted |
 | [ADR-013](03-decisions/ADR-013-ai-model-provider-strategy-cost-controls-and-fallbacks.md) | AI Provider Strategy | Accepted |
 | [ADR-014](03-decisions/ADR-014-security-threat-model-and-abuse-prevention.md) | Security Threat Model | Accepted |
+| [ADR-015](03-decisions/ADR-015-wake-word-engine-and-audio-focus.md) | Wake-Word Engine & Audio Focus | Proposed (deferred) |
 
 ---
 
