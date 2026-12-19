@@ -332,3 +332,23 @@ async def test_live_voice_returns_timer_action(
     assert action["action_type"] == "set_timer"
     assert action["parameters"] == {"seconds": 600}
     assert "[DEVICE ACTION: SET_TIMER]" in (_StubGemini.last_system_prompt or "")
+
+
+@pytest.mark.asyncio
+async def test_chat_send_returns_meeting_card_for_confirmation(
+    client: AsyncClient, auth_headers: dict
+):
+    """/chat/send carries the meeting proposal too, so the confirm card shows in text chat."""
+    ai = _mock_ai()
+    with patch("app.services.chat.get_ai_client", return_value=ai):
+        resp = await client.post(
+            "/chat/send",
+            headers=auth_headers,
+            json={"content": "schedule a meeting with rahul@example.com on 2099-03-10 at 4 pm"},
+        )
+    assert resp.status_code == 200, resp.text
+    action = resp.json()["action_proposal"]
+    assert action["action_type"] == "schedule_meeting"
+    assert action["proposal_id"]
+    assert action["meet_link"] is None  # only a real Calendar event can give one
+    assert "rahul@example.com" in action["parameters"]["attendees"]
