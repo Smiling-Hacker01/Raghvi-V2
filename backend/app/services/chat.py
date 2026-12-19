@@ -186,9 +186,18 @@ class ChatService:
 
         # Autonomous Communication Context (Email, WhatsApp, Meetings)
         from app.services.communication_service import CommunicationService
+        from app.services.device_commands import parse_device_command
 
-        comm_intent = CommunicationService.parse_communication_intent(user_message_content)
-        comm_context_str = None
+        # Alarms/timers run on the phone; recognise them first so a phrase like
+        # "alarm for the meeting" is not mistaken for scheduling a meeting.
+        device_command = parse_device_command(user_message_content)
+        comm_intent = (
+            None
+            if device_command
+            else CommunicationService.parse_communication_intent(user_message_content)
+        )
+        comm_context_str = device_command.prompt_context() if device_command else None
+        action_proposal = device_command.action_dict() if device_command else None
 
         if comm_intent:
             try:
@@ -325,6 +334,14 @@ class ChatService:
                         comm_context_str = (
                             CommunicationService.meeting_awaiting_confirmation_context(proposal)
                         )
+                        # Same card as live chat: the user confirms before invites go out.
+                        action_proposal = {
+                            "proposal_id": str(proposal.id),
+                            "action_type": "schedule_meeting",
+                            "parameters": proposal.parameters or {},
+                            "description": proposal.description,
+                            "meet_link": None,
+                        }
             except Exception as e:
                 logger.warning(f"Communication processing error: {e}")
 
@@ -486,4 +503,5 @@ class ChatService:
             "emotion": emotion,
             "tokens_used": tokens_used,
             "citations": citations_data,
+            "action_proposal": action_proposal,
         }

@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -94,6 +95,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import com.raghvi.assistant.actions.ActionDispatcher
+import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ChatMessage
 import com.raghvi.assistant.voice.VoiceInputManager
@@ -112,6 +114,7 @@ fun ChatScreen(
 ) {
     val uiState by chatViewModel.uiState.collectAsState()
     val meetingStates by chatViewModel.meetingStates.collectAsState()
+    val clockResults by chatViewModel.clockResults.collectAsState()
     // When the keyboard is open we hide the bottom nav and lift the composer above the
     // keyboard, so the chat layout doesn't jump/break while typing.
     val imeVisible = WindowInsets.isImeVisible
@@ -328,6 +331,8 @@ fun ChatScreen(
                             MessageBubble(
                                 message = message,
                                 isPlayingAudio = uiState.activePlayingMessageId == message.id,
+                                clockResult = clockResults[message.id],
+                                onRetryClock = { chatViewModel.retryClockAction(message.id, context) },
                                 onToggleAudio = {
                                     val chunks = message.audio_chunks
                                     if (!chunks.isNullOrEmpty()) {
@@ -531,6 +536,8 @@ fun ChatScreen(
 fun MessageBubble(
     message: ChatMessage,
     isPlayingAudio: Boolean = false,
+    clockResult: ClockActions.ClockResult? = null,
+    onRetryClock: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
     meetingState: MeetingCardState? = null,
     onConfirmMeeting: (String) -> Unit = {}
@@ -571,11 +578,15 @@ fun MessageBubble(
 
             // Action Proposal Card (Google Meet, WhatsApp, Email Draft)
             if (!isUser && message.action_proposal != null) {
-                ActionProposalCard(
-                    action = message.action_proposal,
-                    meetingState = meetingState,
-                    onConfirmMeeting = onConfirmMeeting
-                )
+                if (ClockActions.handles(message.action_proposal.action_type)) {
+                    ClockActionStatus(result = clockResult, onRetry = onRetryClock)
+                } else {
+                    ActionProposalCard(
+                        action = message.action_proposal,
+                        meetingState = meetingState,
+                        onConfirmMeeting = onConfirmMeeting
+                    )
+                }
             }
 
             // Audio Player Controls for Assistant Messages (single clip or streamed chunks)
@@ -890,6 +901,57 @@ fun ActionProposalCard(
                         action.description ?: "Proposed Action: ${action.action_type}",
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What actually happened to an alarm/timer on this phone. Shows "confirmed" only when
+ * Android reported the alarm; otherwise says it was sent but unconfirmed, or failed.
+ */
+@Composable
+fun ClockActionStatus(result: ClockActions.ClockResult?, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    // Messages loaded from history have no local result: the action ran (or not) earlier.
+    val shown = result ?: return
+    val (container, content) = when (shown) {
+        is ClockActions.ClockResult.Verified ->
+            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        is ClockActions.ClockResult.Failed ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = container,
+        modifier = Modifier.padding(top = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Alarm,
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(shown.message, style = MaterialTheme.typography.bodySmall, color = content)
+            }
+            if (shown is ClockActions.ClockResult.SentToClock || shown is ClockActions.ClockResult.Failed) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    if (shown is ClockActions.ClockResult.Failed) {
+                        TextButton(onClick = onRetry) { Text("Try again") }
+                    }
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }) { Text("Open Clock") }
                 }
             }
         }
