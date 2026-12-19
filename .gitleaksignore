@@ -1,0 +1,4 @@
+# False positive: gitleaks' generic-api-key rule matches the call
+# `_get_valid_refresh_token(session, request.refresh_token, allow_rotated=True)`.
+# It is a function argument, not a credential. Fingerprint covers only that commit and line.
+2d2af258b38d1b748b2cca7251d301e415d66e9b:backend/app/api/auth.py:generic-api-key:236
