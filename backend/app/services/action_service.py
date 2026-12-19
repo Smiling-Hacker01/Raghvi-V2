@@ -21,7 +21,12 @@ SUPPORTED_ACTIONS = {
     "schedule_meeting",
     "create_calendar_event",
     "send_whatsapp_message",
+    "reschedule_meeting",
+    "cancel_meeting",
+    "update_meeting_attendees",
 }
+
+CALENDAR_CHANGES = ("reschedule_meeting", "cancel_meeting", "update_meeting_attendees")
 
 
 class ActionService:
@@ -54,6 +59,23 @@ class ActionService:
                 raise ValueError("WhatsApp action requires a recipient or phone number")
             if not message or not str(message).strip():
                 raise ValueError("WhatsApp action requires a non-empty message")
+
+        elif action_type in CALENDAR_CHANGES:
+            if not str(parameters.get("event_id") or "").strip():
+                raise ValueError("A calendar change needs the event it applies to")
+            if action_type == "reschedule_meeting":
+                try:
+                    new_start = datetime.fromisoformat(str(parameters.get("new_start_at")))
+                except ValueError as err:
+                    raise ValueError("Rescheduling needs a valid new start time") from err
+                if new_start.tzinfo is None:
+                    raise ValueError("The new start time needs a timezone")
+            if action_type == "update_meeting_attendees":
+                people = list(parameters.get("add") or []) + list(parameters.get("remove") or [])
+                if not people:
+                    raise ValueError("Say who to add or remove")
+                if any("@" not in str(p) for p in people):
+                    raise ValueError("Attendees must be email addresses")
 
         elif action_type == "open_maps":
             destination = parameters.get("destination") or parameters.get("address")
@@ -191,6 +213,12 @@ class ActionService:
                             "Neither the calendar event nor any invitation went through"
                         )
                 proposal.parameters = params
+            elif proposal.action_type in CALENDAR_CHANGES:
+                params = dict(proposal.parameters or {})
+                proposal.status = await ActionService._apply_calendar_change(
+                    str(user_id), proposal.action_type, params, session
+                )
+                proposal.parameters = params
         else:
             proposal.status = "cancelled"
 
@@ -198,6 +226,49 @@ class ActionService:
         await session.refresh(proposal)
         logger.info(f"Action proposal {proposal.id} status updated to {proposal.status}")
         return proposal
+
+    @staticmethod
+    async def _apply_calendar_change(
+        user_id: str, action_type: str, params: dict[str, Any], session: AsyncSession
+    ) -> str:
+        """Apply a confirmed calendar change. Returns "executed" only when Google's reply
+        shows the change; otherwise "failed", with the reason in params["error"]."""
+        from app.services import calendar_service as cal
+        from app.services.meeting_time import format_meeting_start, get_timezone
+
+        _account, token = await cal.google_access(user_id, session)
+        if not token:
+            params["error"] = "No Google account with calendar access is connected"
+            return "failed"
+        event_id = params["event_id"]
+        try:
+            if action_type == "reschedule_meeting":
+                tz_name = params.get("timezone") or cal.user_timezone(None)
+                new_start = datetime.fromisoformat(params["new_start_at"])
+                if new_start <= datetime.now(UTC):
+                    params["error"] = "That new time has already passed"
+                    return "failed"
+                event = await cal.reschedule(token, event_id, new_start, tz_name)
+                params["new_when"] = format_meeting_start(
+                    event.start.astimezone(get_timezone(tz_name))
+                )
+            elif action_type == "cancel_meeting":
+                await cal.cancel(token, event_id)
+            else:
+                add, remove = list(params.get("add") or []), list(params.get("remove") or [])
+                _event, added, removed = await cal.change_attendees(token, event_id, add, remove)
+                params["added"], params["removed"] = added, removed
+                done = {e.lower() for e in added + removed}
+                params["unchanged"] = [e for e in add + remove if e.lower() not in done]
+        except cal.CalendarError as e:
+            params["error"] = str(e)
+            params["requires_calendar_reauth"] = e.needs_reauth
+            return "failed"
+        except Exception:
+            logger.exception(f"Calendar change {action_type} failed for user {user_id}")
+            params["error"] = "Something went wrong while changing the calendar"
+            return "failed"
+        return "executed"
 
     @staticmethod
     async def list_proposals(

@@ -14,7 +14,7 @@ from app.schemas.actions import (
     ActionProposalRequest,
     ActionProposalResponse,
 )
-from app.services.action_service import ActionService
+from app.services.action_service import CALENDAR_CHANGES, ActionService
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,12 @@ async def confirm_action(
 
         outcome = CommunicationService.describe_meeting_outcome(
             proposal.status, proposal.parameters or {}
+        )
+    elif proposal.action_type in CALENDAR_CHANGES:
+        from app.services.calendar_commands import describe_calendar_outcome
+
+        outcome = describe_calendar_outcome(
+            proposal.action_type, proposal.status, proposal.parameters or {}
         )
     return ActionProposalResponse(
         id=str(proposal.id),

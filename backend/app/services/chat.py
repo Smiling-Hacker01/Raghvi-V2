@@ -185,6 +185,11 @@ class ChatService:
         )
 
         # Autonomous Communication Context (Email, WhatsApp, Meetings)
+        from app.services.calendar_commands import (
+            CALENDAR_LOOKUP_FAILED,
+            parse_calendar_command,
+            resolve_calendar_command,
+        )
         from app.services.communication_service import CommunicationService
         from app.services.device_commands import parse_device_command
         from app.services.whatsapp_commands import (
@@ -195,14 +200,29 @@ class ChatService:
         # Alarms/timers run on the phone; recognise them first so a phrase like
         # "alarm for the meeting" is not mistaken for scheduling a meeting.
         device_command = parse_device_command(user_message_content)
-        whatsapp_command = None if device_command else parse_whatsapp_command(user_message_content)
+        # Changes to existing events come before WhatsApp and new meetings, so
+        # "reschedule my meeting" is not read as scheduling a new one.
+        calendar_command = None if device_command else parse_calendar_command(user_message_content)
+        whatsapp_command = (
+            None
+            if device_command or calendar_command
+            else parse_whatsapp_command(user_message_content)
+        )
         comm_intent = (
             None
-            if device_command or whatsapp_command
+            if device_command or calendar_command or whatsapp_command
             else CommunicationService.parse_communication_intent(user_message_content)
         )
         comm_context_str = device_command.prompt_context() if device_command else None
         action_proposal = device_command.action_dict() if device_command else None
+        if calendar_command:
+            try:
+                comm_context_str, action_proposal = await resolve_calendar_command(
+                    calendar_command, str(user_id), session
+                )
+            except Exception:
+                logger.exception(f"Calendar lookup failed for user {user_id}")
+                comm_context_str = CALENDAR_LOOKUP_FAILED
         if whatsapp_command:
             try:
                 comm_context_str, action_proposal = await resolve_whatsapp_command(
@@ -277,6 +297,7 @@ class ChatService:
                         comm_context_str = "[COMMUNICATION STATUS: No email found to reply to]"
 
                 elif intent_type == "schedule_meeting":
+                    from app.services.calendar_service import timezone_for
                     from app.services.meeting_time import MeetingTimeError
 
                     try:
@@ -287,6 +308,7 @@ class ChatService:
                             start_time=comm_intent.get("time"),
                             attendees=comm_intent.get("attendees", []),
                             session=session,
+                            timezone=await timezone_for(str(user_id), session),
                         )
                     except MeetingTimeError as e:
                         comm_context_str = CommunicationService.meeting_needs_details_context(

@@ -678,6 +678,9 @@ fun ActionProposalCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             when (action.action_type) {
+                in setOf("reschedule_meeting", "cancel_meeting", "update_meeting_attendees") ->
+                    CalendarChangeContent(action, meetingState, onConfirmMeeting)
+
                 "schedule_meeting", "create_calendar_event" -> {
                     val params = action.parameters
                     val title = params.stringParam("title") ?: "Meeting"

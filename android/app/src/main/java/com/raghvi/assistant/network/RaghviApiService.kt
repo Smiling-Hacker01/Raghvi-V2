@@ -61,7 +61,9 @@ data class UserProfile(
 data class UpdateProfileRequest(
     val name: String? = null,
     val phone: String? = null,
-    val email: String? = null
+    val email: String? = null,
+    /** IANA zone such as "Asia/Kolkata", so meetings use the phone's local time. */
+    val timezone: String? = null
 )
 
 @Serializable
