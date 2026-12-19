@@ -1,5 +1,6 @@
 package com.raghvi.assistant.ui.tasks
 
+import com.raghvi.assistant.ui.theme.RaghviTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -59,7 +60,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -563,7 +563,7 @@ fun TaskCard(
                 ) {
                     val priorityColor = when (task.priority.lowercase()) {
                         "high" -> MaterialTheme.colorScheme.error
-                        "medium" -> Color(0xFFE65100) // Deep Amber
+                        "medium" -> RaghviTheme.colors.warning
                         else -> MaterialTheme.colorScheme.tertiary
                     }
 

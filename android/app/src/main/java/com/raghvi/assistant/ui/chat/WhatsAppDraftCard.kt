@@ -1,5 +1,6 @@
 package com.raghvi.assistant.ui.chat
 
+import com.raghvi.assistant.ui.theme.RaghviTheme
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,7 +32,6 @@ import androidx.core.app.NotificationManagerCompat
 import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ActionProposalPayload
 
-private val WhatsAppGreen = Color(0xFF25D366)
 
 /**
  * A WhatsApp message drafted from the user's own words. Nothing is sent until they tap
@@ -53,14 +52,14 @@ fun WhatsAppDraftCard(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.5f))
+        border = androidx.compose.foundation.BorderStroke(1.dp, RaghviTheme.colors.success.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.AutoMirrored.Filled.Chat,
                     contentDescription = null,
-                    tint = WhatsAppGreen,
+                    tint = RaghviTheme.colors.success,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(6.dp))
@@ -96,14 +95,14 @@ fun WhatsAppDraftCard(
                     Button(
                         onClick = onSend,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = RaghviTheme.colors.success, contentColor = RaghviTheme.colors.onSuccess)
                     ) { Text(if (result == null) "Send" else "Try again") }
                 }
                 WhatsAppActions.Result.Sending -> Text(result.message, style = MaterialTheme.typography.bodySmall)
                 else -> Text(
                     (if (result is WhatsAppActions.Result.Sent) "✓ " else "") + result.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (result is WhatsAppActions.Result.Sent) WhatsAppGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (result is WhatsAppActions.Result.Sent) RaghviTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 

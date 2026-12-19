@@ -243,6 +243,26 @@ data class MemoryApprovalRequest(
     val approved: Boolean
 )
 
+@Serializable
+data class CalendarEventItem(
+    val id: String,
+    val title: String,
+    val start: String,
+    val end: String,
+    val attendees: List<String> = emptyList(),
+    val meet_link: String? = null,
+    val html_link: String? = null
+)
+
+/** status: ok, not_connected, needs_reauth or unavailable. */
+@Serializable
+data class CalendarEventsResponse(
+    val status: String,
+    val timezone: String,
+    val events: List<CalendarEventItem> = emptyList(),
+    val detail: String? = null
+)
+
 // M4 — Task Models
 @Serializable
 data class TaskItem(
@@ -560,6 +580,9 @@ interface RaghviApiService {
 
     @POST("/communications/meetings/schedule")
     suspend fun scheduleMeeting(@Body request: ScheduleMeetingRequest): ScheduleMeetingResponse
+
+    @GET("/calendar/events")
+    suspend fun getCalendarEvents(@Query("days") days: Int = 1): CalendarEventsResponse
 
     // Connected Accounts & Google 1-Click Sync
     @GET("/connected-accounts")

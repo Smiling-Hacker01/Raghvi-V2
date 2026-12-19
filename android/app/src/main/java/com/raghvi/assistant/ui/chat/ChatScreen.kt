@@ -127,10 +127,7 @@ import kotlinx.serialization.json.jsonPrimitive
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
-    onNavigateToMeetings: () -> Unit = {},
-    onNavigateToMemories: () -> Unit = {},
-    onNavigateToTasks: () -> Unit = {},
-    onNavigateToPrivacy: () -> Unit = {},
+    onNavigateToTab: (String) -> Unit = {},
     onNavigateToPaywall: () -> Unit = {},
     onLogout: () -> Unit = {},
     chatViewModel: ChatViewModel = viewModel()
@@ -206,15 +203,8 @@ fun ChatScreen(
             // Hide the tab bar while typing so it doesn't fight the keyboard.
             if (!imeVisible) {
                 com.raghvi.assistant.ui.components.RaghviBottomBar(
-                    currentDestination = "chat",
-                    onNavigate = { destination ->
-                        when (destination) {
-                            "meetings" -> onNavigateToMeetings()
-                            "memories" -> onNavigateToMemories()
-                            "tasks" -> onNavigateToTasks()
-                            "privacy" -> onNavigateToPrivacy()
-                        }
-                    }
+                    currentDestination = com.raghvi.assistant.ui.components.RaghviTab.CHAT.destination,
+                    onNavigate = onNavigateToTab
                 )
             }
         }
