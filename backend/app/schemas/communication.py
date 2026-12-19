@@ -1,5 +1,7 @@
 """Schemas for email, WhatsApp, and meeting communications."""
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -70,12 +72,15 @@ class SeedCommunicationRequest(BaseModel):
     channel: str = Field(..., pattern="^(email|whatsapp)$")
     sender: str
     sender_name: str
-    recipient: str = "vishal@raghvi.ai"
+    recipient: str = "me"
     subject: str | None = None
     body: str
     thread_id: str | None = None
     account_id: str | None = None
     account_label: str | None = None
+    received_at: datetime | None = Field(
+        default=None, description="When the message arrived (from the notification)"
+    )
 
 
 # SyncRealEmailRequest and SendRealEmailRequest were removed with their endpoints:

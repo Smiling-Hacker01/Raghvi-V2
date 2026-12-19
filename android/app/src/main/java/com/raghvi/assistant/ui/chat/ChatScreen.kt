@@ -115,6 +115,7 @@ fun ChatScreen(
     val uiState by chatViewModel.uiState.collectAsState()
     val meetingStates by chatViewModel.meetingStates.collectAsState()
     val clockResults by chatViewModel.clockResults.collectAsState()
+    val whatsAppResults by chatViewModel.whatsAppResults.collectAsState()
     // When the keyboard is open we hide the bottom nav and lift the composer above the
     // keyboard, so the chat layout doesn't jump/break while typing.
     val imeVisible = WindowInsets.isImeVisible
@@ -333,6 +334,8 @@ fun ChatScreen(
                                 isPlayingAudio = uiState.activePlayingMessageId == message.id,
                                 clockResult = clockResults[message.id],
                                 onRetryClock = { chatViewModel.retryClockAction(message.id, context) },
+                                whatsAppResult = whatsAppResults[message.id],
+                                onSendWhatsApp = { chatViewModel.sendWhatsApp(message.id, context) },
                                 onToggleAudio = {
                                     val chunks = message.audio_chunks
                                     if (!chunks.isNullOrEmpty()) {
@@ -538,6 +541,8 @@ fun MessageBubble(
     isPlayingAudio: Boolean = false,
     clockResult: ClockActions.ClockResult? = null,
     onRetryClock: () -> Unit = {},
+    whatsAppResult: com.raghvi.assistant.actions.WhatsAppActions.Result? = null,
+    onSendWhatsApp: () -> Unit = {},
     onToggleAudio: () -> Unit = {},
     meetingState: MeetingCardState? = null,
     onConfirmMeeting: (String) -> Unit = {}
@@ -580,6 +585,8 @@ fun MessageBubble(
             if (!isUser && message.action_proposal != null) {
                 if (ClockActions.handles(message.action_proposal.action_type)) {
                     ClockActionStatus(result = clockResult, onRetry = onRetryClock)
+                } else if (message.action_proposal.action_type == "send_whatsapp_message") {
+                    WhatsAppDraftCard(message.action_proposal, whatsAppResult, onSendWhatsApp)
                 } else {
                     ActionProposalCard(
                         action = message.action_proposal,
@@ -778,60 +785,6 @@ fun ActionProposalCard(
                                 }
                             }
                         }
-                    }
-                }
-
-                "send_whatsapp_message" -> {
-                    val recipient = action.parameters["recipient"]?.jsonPrimitive?.content ?: action.parameters["sender"]?.jsonPrimitive?.content ?: "Contact"
-                    val msg = action.parameters["message"]?.jsonPrimitive?.content ?: action.parameters["suggested_reply"]?.jsonPrimitive?.content ?: ""
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Chat,
-                            contentDescription = null,
-                            tint = Color(0xFF25D366),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            "WhatsApp Draft Reply",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF1E8E3E),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "To: $recipient",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (msg.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            "\"$msg\"",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val res = ActionDispatcher.dispatchAction(context, "send_whatsapp_message", action.parameters)
-                            isDispatched = res.isSuccess
-                            Toast.makeText(
-                                context,
-                                if (res.isSuccess) "Opened WhatsApp" else res.exceptionOrNull()?.message ?: "We couldn't open WhatsApp.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF25D366),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Text(if (isDispatched) "Dispatched ✓" else "Send on WhatsApp", fontSize = 13.sp)
                     }
                 }
 
