@@ -95,7 +95,17 @@ _NOT_A_NAME = {
     "sunao",
     "padho",
     "kya",
+    "number",
+    "link",
 }
+
+# A meeting request that also mentions WhatsApp ("schedule a meeting with Rahul and
+# whatsapp him the link") is a meeting first; the meeting flow handles it.
+_MEETING_REQUEST = re.compile(
+    r"\b(?:schedule|book|arrange|set\s*up|fix|plan)\b[^.?!]*\b(?:meeting|meet|call)\b|"
+    r"\b(?:meeting|meet)\b[^.?!]*\b(?:schedule|fix|set)\s*kar",
+    re.IGNORECASE,
+)
 
 # Where the user's own words for the message start.
 _CONTENT_MARKER = re.compile(
@@ -188,6 +198,11 @@ def parse_whatsapp_command(message: str) -> WhatsAppCommand | None:
         return None
     text = " ".join(message.strip().split())
     low = text.lower()
+
+    from app.services.device_commands import yields_to_memory_or_reminder
+
+    if yields_to_memory_or_reminder(text) or _MEETING_REQUEST.search(text):
+        return None
 
     says_whatsapp = re.search(_WHATSAPP, low) is not None
     says_message = re.search(rf"\b{_MESSAGE}\b", low) is not None

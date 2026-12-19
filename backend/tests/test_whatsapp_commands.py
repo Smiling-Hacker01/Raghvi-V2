@@ -249,3 +249,17 @@ def test_received_at_parsing_reference():
     # Guard for the dedupe test's expected UTC conversion.
     ts = datetime.fromisoformat("2026-12-19T10:15:00+05:30").astimezone(UTC)
     assert (ts.hour, ts.minute) == (4, 45)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schedule a meeting with Rahul tomorrow at 4 pm and whatsapp him the link",
+        "book a call with Priya on friday and message her on whatsapp",
+        "remember to message Rahul on whatsapp",
+        "forget my whatsapp number",
+        "remember that Rahul's whatsapp is his work number",
+    ],
+)
+def test_meeting_memory_and_reminder_requests_take_precedence(text):
+    assert parse_whatsapp_command(text) is None
