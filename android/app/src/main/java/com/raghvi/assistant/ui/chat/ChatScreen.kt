@@ -98,6 +98,29 @@ import com.raghvi.assistant.actions.ActionDispatcher
 import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ChatMessage
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.raghvi.assistant.ui.components.StatusBanner
+import com.raghvi.assistant.ui.components.TypingIndicator
+import com.raghvi.assistant.ui.theme.BubbleShapes
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import com.raghvi.assistant.voice.VoiceInputManager
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -153,88 +176,30 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(uiState.messages.size, uiState.isSending, imeVisible) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.size - 1)
+    // Newest message is item 0 of a reversed list, so the bottom stays put when the
+    // keyboard opens. Jump to it only when the user sent it or is already at the bottom.
+    val newest = uiState.messages.lastOrNull()
+    LaunchedEffect(newest?.id, uiState.isSending) {
+        if (newest != null &&
+            ChatScroll.shouldScrollToNewest(
+                newestIsFromUser = newest.role.equals("user", ignoreCase = true),
+                firstVisibleIndex = listState.firstVisibleItemIndex
+            )
+        ) {
+            listState.animateScrollToItem(0)
         }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Raghvi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            // Mode Badge
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (uiState.isLiveGeminiMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.clickable { chatViewModel.toggleLiveGeminiMode() }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(11.dp),
-                                        tint = if (uiState.isLiveGeminiMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        if (uiState.isLiveGeminiMode) "Voice on" else "Voice off",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (uiState.isLiveGeminiMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            if (uiState.isSending) "Typing…" else "Always here for you",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    // Go Premium
-                    IconButton(onClick = onNavigateToPaywall) {
-                        Icon(
-                            imageVector = Icons.Default.WorkspacePremium,
-                            contentDescription = "Go Premium",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    // Voice Auto-play toggle
-                    IconButton(onClick = { chatViewModel.toggleVoiceAutoPlay() }) {
-                        Icon(
-                            imageVector = if (uiState.isVoiceAutoPlayEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                            contentDescription = "Toggle Auto-play Voice",
-                            tint = if (uiState.isVoiceAutoPlayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    // Clear History
-                    IconButton(onClick = { showClearHistoryDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Clear Chat History",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onLogout) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Logout",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+            ChatTopBar(
+                isLiveVoice = uiState.isLiveGeminiMode,
+                isAutoPlay = uiState.isVoiceAutoPlayEnabled,
+                onToggleAutoPlay = chatViewModel::toggleVoiceAutoPlay,
+                onToggleLiveVoice = chatViewModel::toggleLiveGeminiMode,
+                onPremium = onNavigateToPaywall,
+                onClearHistory = { showClearHistoryDialog = true },
+                onLogout = onLogout
             )
         },
         bottomBar = {
@@ -260,75 +225,38 @@ fun ChatScreen(
                 .padding(paddingValues)
                 .imePadding()
         ) {
-            // Error & Retry Banner
-            if (uiState.errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            uiState.errorMessage ?: "",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (uiState.pendingMessageRetry != null) {
-                            TextButton(onClick = { chatViewModel.retryFailedMessage(context) }) {
-                                Text("Retry")
-                            }
-                        }
-                        IconButton(onClick = { chatViewModel.dismissError() }) {
-                            Text("✕", color = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                    }
-                }
+            uiState.errorMessage?.let { error ->
+                StatusBanner(
+                    message = error,
+                    onRetry = uiState.pendingMessageRetry?.let { { chatViewModel.retryFailedMessage(context) } },
+                    onDismiss = chatViewModel::dismissError
+                )
             }
 
-            // Message history list
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                if (uiState.isLoadingHistory && uiState.messages.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else if (uiState.messages.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(32.dp)
-                        ) {
-                            Text(
-                                "नमस्ते! मैं Raghvi हूँ।",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "Type or tap the mic to start — I'm listening in Hindi, Hinglish or English.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
+                when {
+                    uiState.isLoadingHistory && uiState.messages.isEmpty() ->
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
                         }
-                    }
-                } else {
-                    LazyColumn(
+
+                    uiState.messages.isEmpty() && !uiState.isSending -> ChatEmptyState()
+
+                    else -> LazyColumn(
                         state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = Spacing.screen, vertical = Spacing.md),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.md, Alignment.Bottom)
                     ) {
-                        items(uiState.messages, key = { it.id }) { message ->
+                        if (uiState.isSending) {
+                            item(key = "typing") { TypingIndicator() }
+                        }
+                        items(uiState.messages.asReversed(), key = { it.id }) { message ->
                             MessageBubble(
                                 message = message,
                                 isPlayingAudio = uiState.activePlayingMessageId == message.id,
@@ -350,171 +278,52 @@ fun ChatScreen(
                                 onConfirmMeeting = chatViewModel::confirmMeeting
                             )
                         }
-
-                        if (uiState.isSending) {
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.Start
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                "Raghvi is typing…",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
 
-            // Listening Audio Pulse Banner
-            AnimatedVisibility(
-                visible = uiState.isListeningVoice,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val pulse = rememberInfiniteTransition(label = "pulse").animateFloat(
-                            initialValue = 0.8f,
-                            targetValue = 1.2f,
-                            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-                            label = "mic_pulse"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .scale(pulse.value)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                        Text(
-                            if (uiState.partialVoiceText.isNotBlank()) uiState.partialVoiceText else "Listening… speak now",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            voiceInputManager.stopListening()
-                            chatViewModel.setVoiceListeningState(false)
-                        }) {
-                            Text("Done")
-                        }
+            AnimatedVisibility(visible = uiState.isListeningVoice, enter = fadeIn(), exit = fadeOut()) {
+                ListeningBar(
+                    partialText = uiState.partialVoiceText,
+                    onDone = {
+                        voiceInputManager.stopListening()
+                        chatViewModel.setVoiceListeningState(false)
                     }
-                }
+                )
             }
 
-            // Message Composer Row
-            Surface(
-                tonalElevation = 3.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Message Raghvi…") },
-                        modifier = Modifier.weight(1f),
-                        maxLines = 4,
-                        shape = RoundedCornerShape(24.dp)
-                    )
-
-                    // Microphone STT Button
-                    FilledIconButton(
-                        onClick = {
-                            if (uiState.isListeningVoice) {
-                                voiceInputManager.stopListening()
-                                chatViewModel.setVoiceListeningState(false)
-                            } else {
-                                val hasPermission = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-
-                                if (hasPermission) {
-                                    chatViewModel.setVoiceListeningState(true)
-                                    voiceInputManager.startListening("hi-IN")
-                                } else {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            }
-                        },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = if (uiState.isListeningVoice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = if (uiState.isListeningVoice) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.size(44.dp)
+            ChatComposer(
+                text = inputText,
+                onTextChange = { inputText = it },
+                isSending = uiState.isSending,
+                isListening = uiState.isListeningVoice,
+                onSend = {
+                    val msg = inputText
+                    inputText = ""
+                    chatViewModel.sendMessage(msg, context)
+                },
+                onMic = {
+                    if (uiState.isListeningVoice) {
+                        voiceInputManager.stopListening()
+                        chatViewModel.setVoiceListeningState(false)
+                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
                     ) {
-                        Icon(
-                            imageVector = if (uiState.isListeningVoice) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = "Voice Input"
-                        )
-                    }
-
-                    // Send Button
-                    FilledIconButton(
-                        onClick = {
-                            val msg = inputText
-                            inputText = ""
-                            chatViewModel.sendMessage(msg, context)
-                        },
-                        enabled = inputText.isNotBlank() && !uiState.isSending,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send"
-                        )
+                        chatViewModel.setVoiceListeningState(true)
+                        voiceInputManager.startListening("hi-IN")
+                    } else {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }
-            }
+            )
         }
     }
 
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
-            title = { Text("Clear Conversation History?") },
-            text = { Text("Are you sure you want to clear your current conversation? All past messages will be permanently deleted.") },
+            title = { Text("Clear this conversation?") },
+            text = { Text("All messages in this chat will be permanently deleted. Raghvi's memories are kept.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -523,15 +332,209 @@ fun ChatScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Clear All")
+                    Text("Clear chat")
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showClearHistoryDialog = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showClearHistoryDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatTopBar(
+    isLiveVoice: Boolean,
+    isAutoPlay: Boolean,
+    onToggleAutoPlay: () -> Unit,
+    onToggleLiveVoice: () -> Unit,
+    onPremium: () -> Unit,
+    onClearHistory: () -> Unit,
+    onLogout: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = {
+            Column {
+                Text("Raghvi", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (isLiveVoice) "Live voice" else "Text chat",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        actions = {
+            IconButton(onClick = onToggleAutoPlay) {
+                Icon(
+                    imageVector = if (isAutoPlay) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    contentDescription = if (isAutoPlay) "Stop reading replies aloud" else "Read replies aloud",
+                    tint = if (isAutoPlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Live voice replies") },
+                        leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                        trailingIcon = { Switch(checked = isLiveVoice, onCheckedChange = null) },
+                        onClick = { onToggleLiveVoice() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Go Premium") },
+                        leadingIcon = { Icon(Icons.Default.WorkspacePremium, contentDescription = null) },
+                        onClick = { menuOpen = false; onPremium() }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Clear chat") },
+                        leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                        onClick = { menuOpen = false; onClearHistory() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Log out") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null) },
+                        onClick = { menuOpen = false; onLogout() }
+                    )
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+    )
+}
+
+@Composable
+private fun ChatEmptyState() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(Spacing.xxl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            "नमस्ते! मैं Raghvi हूँ।",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(Spacing.sm))
+        Text(
+            "Type or tap the mic to start. I understand Hindi, Hinglish and English.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun ListeningBar(partialText: String, onDone: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(start = Spacing.lg, end = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+        ) {
+            val pulse = rememberInfiniteTransition(label = "pulse").animateFloat(
+                initialValue = 0.85f,
+                targetValue = 1.15f,
+                animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                label = "mic_pulse"
+            )
+            Box(
+                modifier = Modifier
+                    .size(Sizes.iconLg)
+                    .scale(pulse.value)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(Sizes.iconSm),
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+            Text(
+                partialText.ifBlank { "Listening… speak now" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = Spacing.md)
+            )
+            TextButton(onClick = onDone) { Text("Done") }
+        }
+    }
+}
+
+/**
+ * Text field with one action button: send when there is text, otherwise the mic (stop
+ * while listening). Keeps the composer compact and the main action in the same place.
+ */
+@Composable
+private fun ChatComposer(
+    text: String,
+    onTextChange: (String) -> Unit,
+    isSending: Boolean,
+    isListening: Boolean,
+    onSend: () -> Unit,
+    onMic: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = onTextChange,
+                placeholder = { Text("Message Raghvi…") },
+                modifier = Modifier.weight(1f),
+                maxLines = 5,
+                shape = MaterialTheme.shapes.extraLarge,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+            )
+            val showSend = text.isNotBlank()
+            FilledIconButton(
+                onClick = if (showSend) onSend else onMic,
+                enabled = if (showSend) !isSending else true,
+                colors = if (isListening && !showSend) {
+                    IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                } else {
+                    IconButtonDefaults.filledIconButtonColors()
+                },
+                modifier = Modifier
+                    .padding(bottom = Spacing.xs)
+                    .size(Sizes.touchTarget)
+            ) {
+                Icon(
+                    imageVector = when {
+                        showSend -> Icons.AutoMirrored.Filled.Send
+                        isListening -> Icons.Default.Stop
+                        else -> Icons.Default.Mic
+                    },
+                    contentDescription = when {
+                        showSend -> "Send"
+                        isListening -> "Stop listening"
+                        else -> "Speak to Raghvi"
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -548,40 +551,37 @@ fun MessageBubble(
     onConfirmMeeting: (String) -> Unit = {}
 ) {
     val isUser = message.role.equals("user", ignoreCase = true)
+    // Bubbles use most of the width on phones but never stretch across a tablet.
+    val maxBubbleWidth = (LocalConfiguration.current.screenWidthDp * 0.82f).dp.coerceAtMost(560.dp)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 300.dp),
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+            modifier = Modifier.widthIn(max = maxBubbleWidth),
+            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = if (isUser) 18.dp else 4.dp,
-                            bottomEnd = if (isUser) 4.dp else 18.dp
-                        )
-                    )
+                    .clip(if (isUser) BubbleShapes.user else BubbleShapes.assistant)
                     .background(
                         if (isUser) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
+                        else MaterialTheme.colorScheme.surfaceContainerHigh
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.md)
             ) {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    lineHeight = 20.sp,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Long-press to select and copy any part of a message.
+                SelectionContainer {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (isUser) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
 
-            // Action Proposal Card (Google Meet, WhatsApp, Email Draft)
             if (!isUser && message.action_proposal != null) {
                 if (ClockActions.handles(message.action_proposal.action_type)) {
                     ClockActionStatus(result = clockResult, onRetry = onRetryClock)
@@ -596,48 +596,18 @@ fun MessageBubble(
                 }
             }
 
-            // Audio Player Controls for Assistant Messages (single clip or streamed chunks)
             if (!isUser && (message.audio_base64 != null || !message.audio_chunks.isNullOrEmpty())) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(start = 4.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isPlayingAudio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onToggleAudio() }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingAudio) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlayingAudio) "Pause Voice" else "Play Voice",
-                                modifier = Modifier.size(16.dp),
-                                tint = if (isPlayingAudio) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                if (isPlayingAudio) "Playing..." else "Play Voice",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isPlayingAudio) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
+                AssistChip(
+                    onClick = onToggleAudio,
+                    label = { Text(if (isPlayingAudio) "Pause" else "Play voice") },
+                    leadingIcon = {
+                        Icon(
+                            if (isPlayingAudio) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(AssistChipDefaults.IconSize)
+                        )
                     }
-
-                    // Voice badge
-                    Text(
-                        "Voice",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
+                )
             }
         }
     }
