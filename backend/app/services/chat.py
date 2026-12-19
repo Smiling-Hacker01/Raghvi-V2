@@ -197,6 +197,7 @@ class ChatService:
             else CommunicationService.parse_communication_intent(user_message_content)
         )
         comm_context_str = device_command.prompt_context() if device_command else None
+        action_proposal = device_command.action_dict() if device_command else None
 
         if comm_intent:
             try:
@@ -502,5 +503,5 @@ class ChatService:
             "emotion": emotion,
             "tokens_used": tokens_used,
             "citations": citations_data,
-            "action_proposal": device_command.action_dict() if device_command else None,
+            "action_proposal": action_proposal,
         }
