@@ -94,7 +94,7 @@ async def test_access_granted_for_paid_user_after_trial(monkeypatch):
 @pytest.mark.asyncio
 async def test_premium_endpoint_allows_in_trial_user(client: AsyncClient, auth_headers: dict):
     """A freshly signed-up user is inside the trial and must not be paywalled."""
-    resp = await client.get("/connected-accounts", headers=auth_headers)
+    resp = await client.post("/connected-accounts/sync-all", headers=auth_headers)
     assert resp.status_code != 402, resp.text
 
 
@@ -104,12 +104,12 @@ async def test_premium_endpoint_blocks_free_user(
 ):
     """Once access lapses, the gated router returns 402 Payment Required."""
     monkeypatch.setattr(SubscriptionService, "has_premium_access", _premium_stub(False))
-    resp = await client.get("/connected-accounts", headers=auth_headers)
+    resp = await client.post("/connected-accounts/sync-all", headers=auth_headers)
     assert resp.status_code == 402, resp.text
 
 
 @pytest.mark.asyncio
 async def test_premium_endpoint_requires_auth(client: AsyncClient):
     """Gating never weakens auth: anonymous callers are still rejected."""
-    resp = await client.get("/connected-accounts")
+    resp = await client.post("/connected-accounts/sync-all")
     assert resp.status_code == 401
