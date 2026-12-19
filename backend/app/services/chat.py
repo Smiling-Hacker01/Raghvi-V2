@@ -300,19 +300,25 @@ class ChatService:
                         )
 
                 elif intent_type == "schedule_meeting":
-                    proposal = await CommunicationService.schedule_meeting_action(
-                        user_id=str(user_id),
-                        title=comm_intent.get("title", "Meeting"),
-                        date=comm_intent.get("date", "today"),
-                        start_time=comm_intent.get("time", "3:00 PM"),
-                        attendees=comm_intent.get("attendees", []),
-                        session=session,
-                    )
-                    comm_context_str = (
-                        f"[COMMUNICATION STATUS: MEETING SCHEDULED]\n"
-                        f"Created proposal: {proposal.description}.\n"
-                        f"Action: Warmly confirm meeting and attendee invites are prepared."
-                    )
+                    from app.services.meeting_time import MeetingTimeError
+
+                    try:
+                        proposal = await CommunicationService.schedule_meeting_action(
+                            user_id=str(user_id),
+                            title=comm_intent.get("title") or "Meeting",
+                            date=comm_intent.get("date"),
+                            start_time=comm_intent.get("time"),
+                            attendees=comm_intent.get("attendees", []),
+                            session=session,
+                        )
+                    except MeetingTimeError as e:
+                        comm_context_str = CommunicationService.meeting_needs_details_context(
+                            str(e)
+                        )
+                    else:
+                        comm_context_str = (
+                            CommunicationService.meeting_awaiting_confirmation_context(proposal)
+                        )
             except Exception as e:
                 logger.warning(f"Communication processing error: {e}")
 
