@@ -22,6 +22,7 @@ from app.schemas.chat import (
     ConversationResponse,
 )
 from app.services.chat import ChatService
+from app.services.memory.commands import MemoryCommandResult, handle_memory_command
 
 logger = logging.getLogger(__name__)
 
@@ -520,28 +521,48 @@ async def _resolve_comm_context(
             }
 
         elif itype == "schedule_meeting":
-            proposal = await CommunicationService.schedule_meeting_action(
-                user_id=u_id,
-                title=comm_intent.get("title", "Meeting with Raghvi"),
-                date=comm_intent.get("date", "tomorrow"),
-                start_time=comm_intent.get("time", "11:00 AM"),
-                attendees=comm_intent.get("attendees", []),
-                session=db_sess,
-            )
-            params = proposal.parameters or {}
-            meet_link = params.get("meet_link")
-            comm_context = f"Scheduled Google Meet: '{proposal.description}' with link {meet_link}."
-            action_proposal_dict = {
-                "proposal_id": str(proposal.id),
-                "action_type": "schedule_meeting",
-                "parameters": params,
-                "description": proposal.description,
-                "meet_link": meet_link,
-            }
+            from app.services.meeting_time import MeetingTimeError
+
+            try:
+                proposal = await CommunicationService.schedule_meeting_action(
+                    user_id=u_id,
+                    title=comm_intent.get("title") or "Meeting",
+                    date=comm_intent.get("date"),
+                    start_time=comm_intent.get("time"),
+                    attendees=comm_intent.get("attendees", []),
+                    session=db_sess,
+                )
+            except MeetingTimeError as e:
+                comm_context = CommunicationService.meeting_needs_details_context(str(e))
+            else:
+                comm_context = CommunicationService.meeting_awaiting_confirmation_context(proposal)
+                action_proposal_dict = {
+                    "proposal_id": str(proposal.id),
+                    "action_type": "schedule_meeting",
+                    "parameters": proposal.parameters or {},
+                    "description": proposal.description,
+                    "meet_link": None,
+                }
     except Exception as e:
         logger.warning(f"Error checking communication context in live voice: {e}")
 
     return comm_context, action_proposal_dict
+
+
+async def _enqueue_extraction(
+    session: AsyncSession, user_id: str, msg: str, memory_result: MemoryCommandResult | None
+) -> None:
+    """Queue memory and task extraction for a live turn, as POST /chat/send does.
+
+    Live voice is the app's default chat mode, and it used to save nothing the user
+    said. A handled remember/forget request is not re-extracted.
+    """
+    from app.services.background_jobs import JobQueue
+
+    payload = {"user_id": str(user_id), "message": msg}
+    if memory_result is None:
+        await JobQueue.enqueue(session, "extract_memories", payload)
+    await JobQueue.enqueue(session, "extract_tasks", payload)
 
 
 async def _build_live_system_prompt(
@@ -550,6 +571,7 @@ async def _build_live_system_prompt(
     user_id: str,
     comm_context: str | None,
     session: AsyncSession,
+    memory_status: str | None = None,
 ) -> str:
     """Assemble the system prompt for a live voice turn (persona, or translate mode)."""
     if mode == "translate":
@@ -586,6 +608,7 @@ async def _build_live_system_prompt(
             session=session,
             user_tasks=active_tasks,
             communication_context=comm_context,
+            memory_status=memory_status,
         )
     except Exception as e:
         logger.warning(f"Falling back to basic voice persona prompt: {e}")
@@ -597,6 +620,8 @@ async def _build_live_system_prompt(
         )
         if comm_context:
             system_prompt += f"\n\nContext to mention warmly:\n{comm_context}"
+        if memory_status:
+            system_prompt += f"\n\n{memory_status}"
         return system_prompt
 
 
@@ -635,15 +660,22 @@ async def live_gemini_voice(
 
     adapter = GeminiAdapter()
 
+    memory_result = None
     if request.mode != "translate":
         comm_context, action_proposal_dict = await _resolve_comm_context(
             msg, user_id, current_user, session
         )
+        memory_result = await handle_memory_command(user_id, msg, session)
     else:
         comm_context, action_proposal_dict = None, None
 
     system_prompt = await _build_live_system_prompt(
-        request.mode, msg, user_id, comm_context, session
+        request.mode,
+        msg,
+        user_id,
+        comm_context,
+        session,
+        memory_status=memory_result.prompt_context() if memory_result else None,
     )
 
     # Build the LLM context. For a real chat turn, use the user's persisted conversation
@@ -694,6 +726,7 @@ async def live_gemini_voice(
                 tokens_used=None,
             )
         )
+        await _enqueue_extraction(session, user_id, msg, memory_result)
         await session.commit()
 
     cleaned_speech_text = clean_text_for_speech(spoken_source, is_hindi=True)
@@ -820,14 +853,21 @@ async def live_gemini_voice_stream(
 
     # Resolve context + prompt up front so any failure is a normal HTTP error
     # (not a half-open event stream).
+    memory_result = None
     if not is_translate:
         comm_context, action_proposal_dict = await _resolve_comm_context(
             msg, user_id, current_user, session
         )
+        memory_result = await handle_memory_command(user_id, msg, session)
     else:
         comm_context, action_proposal_dict = None, None
     system_prompt = await _build_live_system_prompt(
-        request.mode, msg, user_id, comm_context, session
+        request.mode,
+        msg,
+        user_id,
+        comm_context,
+        session,
+        memory_status=memory_result.prompt_context() if memory_result else None,
     )
 
     conversation = None
@@ -929,6 +969,7 @@ async def live_gemini_voice_stream(
                     tokens_used=None,
                 )
             )
+            await _enqueue_extraction(session, user_id, msg, memory_result)
             await session.commit()
 
         yield _sse(

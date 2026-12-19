@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     log_json: bool = True
     sentry_dsn: str = ""
 
+    # Timezone used to resolve meeting times until users have their own (IANA name)
+    meeting_timezone: str = "Asia/Kolkata"
+
     # Background scheduler
     scheduler_enabled: bool = True
     reminder_sweep_seconds: int = 60

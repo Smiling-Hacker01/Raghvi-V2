@@ -151,6 +151,12 @@ class ChatService:
         # Database session queries executed sequentially to maintain session safety
         conversation = await ChatService.get_or_create_conversation(user_id, session)
 
+        # An explicit "remember ..." / "forget ..." is carried out and committed before
+        # retrieval and before the reply, so the reply can only report what happened.
+        from app.services.memory.commands import handle_memory_command
+
+        memory_result = await handle_memory_command(str(user_id), user_message_content, session)
+
         retriever = get_retriever(top_k=9)
         relevant_memories = await retriever.retrieve(
             user_id=user_id,
@@ -308,19 +314,25 @@ class ChatService:
                         )
 
                 elif intent_type == "schedule_meeting":
-                    proposal = await CommunicationService.schedule_meeting_action(
-                        user_id=str(user_id),
-                        title=comm_intent.get("title", "Meeting"),
-                        date=comm_intent.get("date", "today"),
-                        start_time=comm_intent.get("time", "3:00 PM"),
-                        attendees=comm_intent.get("attendees", []),
-                        session=session,
-                    )
-                    comm_context_str = (
-                        f"[COMMUNICATION STATUS: MEETING SCHEDULED]\n"
-                        f"Created proposal: {proposal.description}.\n"
-                        f"Action: Warmly confirm meeting and attendee invites are prepared."
-                    )
+                    from app.services.meeting_time import MeetingTimeError
+
+                    try:
+                        proposal = await CommunicationService.schedule_meeting_action(
+                            user_id=str(user_id),
+                            title=comm_intent.get("title") or "Meeting",
+                            date=comm_intent.get("date"),
+                            start_time=comm_intent.get("time"),
+                            attendees=comm_intent.get("attendees", []),
+                            session=session,
+                        )
+                    except MeetingTimeError as e:
+                        comm_context_str = CommunicationService.meeting_needs_details_context(
+                            str(e)
+                        )
+                    else:
+                        comm_context_str = (
+                            CommunicationService.meeting_awaiting_confirmation_context(proposal)
+                        )
             except Exception as e:
                 logger.warning(f"Communication processing error: {e}")
 
@@ -331,6 +343,7 @@ class ChatService:
             user_tasks=active_tasks,
             web_research_context=research_resp.synthesized_context if research_resp else None,
             communication_context=comm_context_str,
+            memory_status=memory_result.prompt_context() if memory_result else None,
         )
 
         # Get recent message history for context window
@@ -431,20 +444,24 @@ class ChatService:
             from app.services.background_jobs import JobQueue
 
             payload = {"user_id": str(user_id), "message": user_message_content}
-            await JobQueue.enqueue(session, "extract_memories", payload)
+            # A handled remember/forget request must not be re-extracted (it would be
+            # saved again in different words, or re-saved right after being forgotten).
+            if memory_result is None:
+                await JobQueue.enqueue(session, "extract_memories", payload)
             await JobQueue.enqueue(session, "extract_tasks", payload)
             await session.commit()
         else:
             # In tests: synchronous extraction
-            try:
-                await MemoryExtractor.extract_and_save_memories(
-                    user_id=user_id,
-                    message=user_message_content,
-                    session=session,
-                )
-                await session.commit()
-            except Exception as e:
-                logger.warning(f"Memory extraction failed for user {user_id}: {e}")
+            if memory_result is None:
+                try:
+                    await MemoryExtractor.extract_and_save_memories(
+                        user_id=user_id,
+                        message=user_message_content,
+                        session=session,
+                    )
+                    await session.commit()
+                except Exception as e:
+                    logger.warning(f"Memory extraction failed for user {user_id}: {e}")
 
             try:
                 extracted = await TaskExtractor.extract_tasks(
