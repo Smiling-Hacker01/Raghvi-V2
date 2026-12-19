@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.chat
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ActionProposalResponse
 import kotlinx.serialization.json.JsonArray
@@ -123,9 +124,9 @@ fun CalendarChangeContent(
             imageVector = Icons.Default.Event,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(Sizes.iconMd)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(Spacing.sm))
         Text(
             summary.heading,
             style = MaterialTheme.typography.labelLarge,
@@ -133,7 +134,7 @@ fun CalendarChangeContent(
             fontWeight = FontWeight.Bold
         )
     }
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(Spacing.sm))
     Text(summary.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
     summary.lines.forEach { line ->
         Text(
@@ -142,7 +143,7 @@ fun CalendarChangeContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(Spacing.md))
 
     when (current) {
         MeetingCardState.AwaitingConfirmation, MeetingCardState.Sending -> Column {
@@ -152,7 +153,7 @@ fun CalendarChangeContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(Spacing.sm))
             Button(
                 onClick = { proposalId?.let(onConfirm) },
                 enabled = !busy && proposalId != null,
@@ -164,11 +165,11 @@ fun CalendarChangeContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (busy) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Updating…", fontSize = 12.sp)
+                    CircularProgressIndicator(modifier = Modifier.size(Sizes.iconSm), strokeWidth = Spacing.xxs)
+                    Spacer(modifier = Modifier.width(Spacing.sm))
+                    Text("Updating…", style = MaterialTheme.typography.labelMedium)
                 } else {
-                    Text(summary.confirmLabel, fontSize = 12.sp)
+                    Text(summary.confirmLabel, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

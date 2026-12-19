@@ -1,5 +1,8 @@
 package com.raghvi.assistant.ui.tasks
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
+import com.raghvi.assistant.ui.theme.RaghviTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -59,11 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.TaskItem
 import com.raghvi.assistant.ui.components.RaghviEmptyState
@@ -99,9 +100,9 @@ fun TasksScreen(
                             imageVector = Icons.Default.TaskAlt,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(Sizes.iconLg)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(Spacing.sm))
                         Text("Tasks & Reminders", fontWeight = FontWeight.Bold)
                     }
                 },
@@ -144,7 +145,7 @@ fun TasksScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -165,14 +166,14 @@ fun TasksScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                border = BorderStroke(Sizes.hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -185,9 +186,9 @@ fun TasksScreen(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(Sizes.iconMd)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(Spacing.sm))
                             Text(
                                 "Add New Task",
                                 style = MaterialTheme.typography.titleMedium,
@@ -202,7 +203,7 @@ fun TasksScreen(
                     }
 
                     AnimatedVisibility(visible = isCreateExpanded) {
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                        Column(modifier = Modifier.padding(top = Spacing.md)) {
                             OutlinedTextField(
                                 value = newTitle,
                                 onValueChange = { newTitle = it },
@@ -211,7 +212,7 @@ fun TasksScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(Spacing.sm))
                             OutlinedTextField(
                                 value = newDescription,
                                 onValueChange = { newDescription = it },
@@ -220,12 +221,12 @@ fun TasksScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 maxLines = 3
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(Spacing.sm))
 
                             // Due Date & Priority row
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                             ) {
                                 OutlinedTextField(
                                     value = newDueDate,
@@ -239,8 +240,8 @@ fun TasksScreen(
                                 Column(modifier = Modifier.weight(1.2f)) {
                                     Text("Priority", style = MaterialTheme.typography.labelSmall)
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(top = 4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                        modifier = Modifier.padding(top = Spacing.xs)
                                     ) {
                                         listOf("low", "medium", "high").forEach { p ->
                                             val isSelected = newPriority.equals(p, ignoreCase = true)
@@ -250,7 +251,7 @@ fun TasksScreen(
                                                 label = {
                                                     Text(
                                                         p.replaceFirstChar { it.uppercase() },
-                                                        fontSize = 11.sp
+                                                        style = MaterialTheme.typography.labelSmall
                                                     )
                                                 }
                                             )
@@ -259,7 +260,7 @@ fun TasksScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(Spacing.md))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
@@ -272,7 +273,7 @@ fun TasksScreen(
                                 }) {
                                     Text("Cancel")
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(Spacing.sm))
                                 Button(
                                     onClick = {
                                         viewModel.createTask(
@@ -300,8 +301,8 @@ fun TasksScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
                 FilterChip(
                     selected = uiState.selectedFilter == null,
@@ -347,8 +348,8 @@ fun TasksScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
                             items(uiState.tasks, key = { it.id }) { task ->
                                 TaskCard(
@@ -387,7 +388,7 @@ fun TasksScreen(
             onDismissRequest = { editingTask = null },
             title = { Text("Edit Task", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     OutlinedTextField(
                         value = editTitle,
                         onValueChange = { editTitle = it },
@@ -412,24 +413,24 @@ fun TasksScreen(
 
                     // Priority row
                     Text("Priority", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         listOf("low", "medium", "high").forEach { p ->
                             FilterChip(
                                 selected = editPriority.equals(p, ignoreCase = true),
                                 onClick = { editPriority = p },
-                                label = { Text(p.replaceFirstChar { it.uppercase() }, fontSize = 12.sp) }
+                                label = { Text(p.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelMedium) }
                             )
                         }
                     }
 
                     // Status row
                     Text("Status", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         listOf("pending", "in_progress", "completed").forEach { st ->
                             FilterChip(
                                 selected = editStatus.equals(st, ignoreCase = true),
                                 onClick = { editStatus = st },
-                                label = { Text(st.replace("_", " ").replaceFirstChar { it.uppercase() }, fontSize = 11.sp) }
+                                label = { Text(st.replace("_", " ").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
@@ -502,8 +503,8 @@ fun TaskCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp)),
-        shape = RoundedCornerShape(14.dp),
+            .clip(MaterialTheme.shapes.medium),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (isCompleted) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.surface
@@ -518,7 +519,7 @@ fun TaskCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -533,7 +534,7 @@ fun TaskCard(
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onEdit() }
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = Spacing.sm)
             ) {
                 Text(
                     text = task.title,
@@ -545,7 +546,7 @@ fun TaskCard(
                 )
 
                 if (!task.description.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xxs))
                     Text(
                         text = task.description,
                         style = MaterialTheme.typography.bodySmall,
@@ -554,37 +555,37 @@ fun TaskCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(Spacing.sm))
 
                 // Metadata Badges (Priority & Due Date)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                 ) {
                     val priorityColor = when (task.priority.lowercase()) {
                         "high" -> MaterialTheme.colorScheme.error
-                        "medium" -> Color(0xFFE65100) // Deep Amber
+                        "medium" -> RaghviTheme.colors.warning
                         else -> MaterialTheme.colorScheme.tertiary
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = priorityColor.copy(alpha = 0.12f)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Flag,
                                 contentDescription = null,
                                 tint = priorityColor,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(Sizes.iconXs)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(Spacing.xs))
                             Text(
                                 task.priority.uppercase(),
-                                fontSize = 10.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = priorityColor
                             )
@@ -593,23 +594,23 @@ fun TaskCard(
 
                     if (!task.due_date.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.CalendarToday,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(Sizes.iconXs)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(Spacing.xs))
                                 Text(
                                     task.due_date.take(10),
-                                    fontSize = 10.sp,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -625,7 +626,7 @@ fun TaskCard(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Edit Task",
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(Sizes.iconMd),
                         tint = MaterialTheme.colorScheme.outline
                     )
                 }
@@ -633,7 +634,7 @@ fun TaskCard(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete Task",
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(Sizes.iconMd),
                         tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
                     )
                 }

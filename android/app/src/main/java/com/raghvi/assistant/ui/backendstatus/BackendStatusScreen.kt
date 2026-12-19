@@ -1,5 +1,6 @@
 package com.raghvi.assistant.ui.backendstatus
 
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -49,12 +50,12 @@ fun BackendStatusScreen() {
     LaunchedEffect(Unit) { checkBackend() }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier.fillMaxSize().padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text("Backend Status", style = MaterialTheme.typography.headlineSmall)
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(Spacing.lg))
         when (val current = state) {
             is BackendCheckState.Loading -> CircularProgressIndicator()
             is BackendCheckState.Success -> {
@@ -65,7 +66,7 @@ fun BackendStatusScreen() {
                 Text("Error: ${current.message}", color = MaterialTheme.colorScheme.error)
             }
         }
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(Spacing.xl))
         Button(onClick = { scope.launch { checkBackend() } }) {
             Text("Retry")
         }

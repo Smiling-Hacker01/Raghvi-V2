@@ -12,6 +12,7 @@ from slowapi.util import get_remote_address
 from app.api.actions import router as actions_router
 from app.api.auth import router as auth_router
 from app.api.briefings import router as briefings_router
+from app.api.calendar import router as calendar_router
 from app.api.chat import router as chat_router
 from app.api.communications import router as communications_router
 from app.api.connected_accounts import router as connected_accounts_router
@@ -141,6 +142,7 @@ app.include_router(creator_router)
 app.include_router(devices_router)
 app.include_router(meetings_router)
 app.include_router(tasks_router)
+app.include_router(calendar_router)
 app.include_router(users_router)
 app.include_router(subscriptions_router)
 app.include_router(voices_router)

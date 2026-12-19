@@ -21,8 +21,11 @@ import com.raghvi.assistant.ui.memories.MemoriesScreen
 import com.raghvi.assistant.ui.privacy.PrivacyScreen
 import com.raghvi.assistant.ui.register.RegisterScreen
 import com.raghvi.assistant.ui.splash.SplashScreen
+import com.raghvi.assistant.ui.settings.PermissionsScreen
+import com.raghvi.assistant.ui.settings.SettingsScreen
 import com.raghvi.assistant.ui.subscription.PaywallScreen
 import com.raghvi.assistant.ui.tasks.TasksScreen
+import com.raghvi.assistant.ui.today.TodayScreen
 import com.raghvi.assistant.ui.welcome.WelcomeScreen
 
 object RaghviDestinations {
@@ -39,6 +42,9 @@ object RaghviDestinations {
     const val PRIVACY = "privacy"
     const val INTEGRATIONS = "integrations"
     const val PAYWALL = "paywall"
+    const val TODAY = "today"
+    const val SETTINGS = "settings"
+    const val PERMISSIONS = "permissions"
 }
 
 @Composable
@@ -138,47 +144,65 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
             }
         }
 
+        fun logout() {
+            ApiClient.tokens().clearTokens()
+            navController.navigate(RaghviDestinations.LOGIN) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
+        }
+
+        // Tabs: Chat, Today, Memories, Settings.
         composable(RaghviDestinations.CHAT) {
             ChatScreen(
-                onNavigateToMeetings = { navigateToTab(RaghviDestinations.MEETINGS) },
-                onNavigateToMemories = { navigateToTab(RaghviDestinations.MEMORIES) },
-                onNavigateToTasks = { navigateToTab(RaghviDestinations.TASKS) },
-                onNavigateToPrivacy = { navigateToTab(RaghviDestinations.PRIVACY) },
+                onNavigateToTab = ::navigateToTab,
                 onNavigateToPaywall = { navController.navigate(RaghviDestinations.PAYWALL) },
-                onLogout = {
-                    ApiClient.tokens().clearTokens()
-                    navController.navigate(RaghviDestinations.LOGIN) {
-                        popUpTo(navController.graph.id) { inclusive = true }
-                    }
-                }
+                onLogout = ::logout
             )
         }
 
-        composable(RaghviDestinations.MEETINGS) {
-            MeetingsScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToTab = { destination -> navigateToTab(destination) }
+        composable(RaghviDestinations.TODAY) {
+            TodayScreen(
+                onNavigateToTab = ::navigateToTab,
+                onOpenTasks = { navController.navigate(RaghviDestinations.TASKS) },
+                onOpenMeetings = { navController.navigate(RaghviDestinations.MEETINGS) },
+                onOpenConnectedAccounts = { navController.navigate(RaghviDestinations.INTEGRATIONS) }
             )
         }
 
         composable(RaghviDestinations.MEMORIES) {
             MemoriesScreen(
                 onNavigateBack = { navController.popBackStack() },
-                onNavigateToTab = { destination -> navigateToTab(destination) }
+                onNavigateToTab = ::navigateToTab
             )
         }
 
-        composable(RaghviDestinations.TASKS) {
-            TasksScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToTab = { destination -> navigateToTab(destination) }
+        composable(RaghviDestinations.SETTINGS) {
+            SettingsScreen(
+                onNavigateToTab = ::navigateToTab,
+                onOpenAccount = { navController.navigate(RaghviDestinations.PRIVACY) },
+                onOpenConnectedAccounts = { navController.navigate(RaghviDestinations.INTEGRATIONS) },
+                onOpenPermissions = { navController.navigate(RaghviDestinations.PERMISSIONS) },
+                onOpenPremium = { navController.navigate(RaghviDestinations.PAYWALL) },
+                onLogout = ::logout
             )
+        }
+
+        // Screens opened from a tab: back arrow, no tab bar.
+        composable(RaghviDestinations.MEETINGS) {
+            MeetingsScreen(onNavigateBack = { navController.popBackStack() })
+        }
+
+        composable(RaghviDestinations.TASKS) {
+            TasksScreen(onNavigateBack = { navController.popBackStack() })
+        }
+
+        composable(RaghviDestinations.PERMISSIONS) {
+            PermissionsScreen(onNavigateBack = { navController.popBackStack() })
         }
 
         composable(RaghviDestinations.PRIVACY) {
             PrivacyScreen(
                 onNavigateBack = { navController.popBackStack() },
-                onNavigateToTab = { destination -> navigateToTab(destination) },
                 onNavigateToIntegrations = {
                     navController.navigate(RaghviDestinations.INTEGRATIONS)
                 },
@@ -189,7 +213,6 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
                 }
             )
         }
-
         composable(RaghviDestinations.INTEGRATIONS) {
             IntegrationsScreen(onNavigateBack = { navController.popBackStack() })
         }

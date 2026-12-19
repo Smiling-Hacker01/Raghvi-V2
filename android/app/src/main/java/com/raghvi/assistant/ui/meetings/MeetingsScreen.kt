@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.meetings
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -141,7 +143,7 @@ fun MeetingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
         ) {
             // Status banners
             uiState.statusMessage?.let { msg ->
@@ -149,11 +151,11 @@ fun MeetingsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = Spacing.sm)
                 ) {
                     Text(
                         text = msg,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(Spacing.md),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -165,11 +167,11 @@ fun MeetingsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = Spacing.sm)
                 ) {
                     Text(
                         text = err,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(Spacing.md),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -181,21 +183,21 @@ fun MeetingsScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = Spacing.md),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(Spacing.lg),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(Sizes.iconLg),
                             color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.dp
+                            strokeWidth = Spacing.xxs
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(Spacing.md))
                         Text(
                             text = uiState.uploadProgressMessage ?: "Processing audio...",
                             style = MaterialTheme.typography.bodyMedium,
@@ -210,22 +212,22 @@ fun MeetingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = Spacing.md),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text(
                         text = "Feed Manual Audio & Generate Notes",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         text = "Upload any recorded meeting, phone call, or voice memo (.mp3, .m4a, .wav). Whisper will transcribe it and extract executive decisions and action items.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
 
                     OutlinedTextField(
                         value = customTitle,
@@ -235,34 +237,34 @@ fun MeetingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
                         Button(
                             onClick = { audioPickerLauncher.launch("audio/*") },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                         ) {
-                            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(Sizes.iconMd))
+                            Spacer(modifier = Modifier.width(Spacing.sm))
                             Text("Upload Audio")
                         }
 
                         OutlinedButton(
                             onClick = { isRawTextInputVisible = !isRawTextInputVisible }
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Notes, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Filled.Notes, contentDescription = null, modifier = Modifier.size(Sizes.iconMd))
+                            Spacer(modifier = Modifier.width(Spacing.xs))
                             Text("Paste Text")
                         }
                     }
 
                     // Expandable Raw Text Input
                     AnimatedVisibility(visible = isRawTextInputVisible) {
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                        Column(modifier = Modifier.padding(top = Spacing.md)) {
                             OutlinedTextField(
                                 value = rawTranscriptText,
                                 onValueChange = { rawTranscriptText = it },
@@ -273,7 +275,7 @@ fun MeetingsScreen(
                                     .height(110.dp),
                                 maxLines = 5
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(Spacing.sm))
                             Button(
                                 onClick = {
                                     val title = customTitle.ifBlank { "Meeting Notes (${java.time.LocalDate.now()})" }
@@ -313,7 +315,7 @@ fun MeetingsScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = Spacing.sm),
                 singleLine = true
             )
 
@@ -349,7 +351,7 @@ fun MeetingsScreen(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(Spacing.md)
                         ) {
                             items(uiState.meetings, key = { it.id }) { note ->
                                 MeetingNoteCard(
@@ -375,7 +377,7 @@ fun MeetingsScreen(
             onDismissRequest = { editingMeeting = null },
             title = { Text("Edit Meeting Note") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     OutlinedTextField(
                         value = editTitle,
                         onValueChange = { editTitle = it },
@@ -453,7 +455,7 @@ fun MeetingNoteCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(Spacing.lg)) {
             // Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -480,15 +482,15 @@ fun MeetingNoteCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(Spacing.md))
 
             // Executive Summary
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
-                    .padding(12.dp)
+                    .padding(Spacing.md)
             ) {
                 Column {
                     Text(
@@ -497,7 +499,7 @@ fun MeetingNoteCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xxs))
                     Text(
                         text = note.summary,
                         style = MaterialTheme.typography.bodyMedium,
@@ -508,25 +510,25 @@ fun MeetingNoteCard(
 
             // Key Decisions
             if (note.key_decisions.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(Spacing.md))
                 Text(
                     text = "Key Decisions",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(Spacing.xs))
                 note.key_decisions.forEach { decision ->
                     Row(
-                        modifier = Modifier.padding(vertical = 2.dp),
+                        modifier = Modifier.padding(vertical = Spacing.xxs),
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(Sizes.iconSm),
                             tint = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(Spacing.sm))
                         Text(
                             text = decision,
                             style = MaterialTheme.typography.bodySmall
@@ -537,13 +539,13 @@ fun MeetingNoteCard(
 
             // Action Items
             if (note.action_items.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(Spacing.md))
                 Text(
                     text = "Action Items",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(Spacing.xs))
                 note.action_items.forEachIndexed { index, item ->
                     val isChecked = checkedActions[index] ?: false
                     Row(
@@ -576,7 +578,7 @@ fun MeetingNoteCard(
 
             // Expandable Raw Transcript
             if (note.raw_transcript.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(Spacing.sm))
                 TextButton(
                     onClick = { isTranscriptExpanded = !isTranscriptExpanded },
                     modifier = Modifier.padding(0.dp)
@@ -584,9 +586,9 @@ fun MeetingNoteCard(
                     Icon(
                         imageVector = if (isTranscriptExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(Sizes.iconSm)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(Spacing.xs))
                     Text(if (isTranscriptExpanded) "Hide Transcript" else "View Raw Transcript")
                 }
 
@@ -597,14 +599,14 @@ fun MeetingNoteCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(8.dp)
+                            .padding(Spacing.sm)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(Spacing.md))
 
             // Action Buttons Row
             Row(
@@ -613,11 +615,11 @@ fun MeetingNoteCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(onClick = onExport) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+                    Spacer(modifier = Modifier.width(Spacing.sm))
                     Text("Export Markdown")
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(Spacing.sm))
                 IconButton(onClick = onEdit) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary)
                 }
