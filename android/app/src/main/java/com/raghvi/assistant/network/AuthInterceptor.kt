@@ -5,6 +5,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Interceptor
 import okhttp3.Response
+import retrofit2.HttpException
 
 /** What to do once we hold the refresh lock after a 401. */
 internal enum class RefreshAction {
@@ -24,7 +25,30 @@ internal enum class RefreshAction {
  * freshly-saved session. We prevent that by serializing refreshes with a mutex and letting
  * every request that wakes up after the winner simply reuse the new access token.
  */
+/** How a refresh attempt ended. */
+internal sealed interface RefreshOutcome {
+    data class Refreshed(val accessToken: String) : RefreshOutcome
+
+    /** The server refused the refresh token: the session is really over. */
+    data object Rejected : RefreshOutcome
+
+    /** We couldn't get an answer (offline, timeout, server waking up or failing). */
+    data object Unavailable : RefreshOutcome
+}
+
 internal object RefreshCoordinator {
+    /**
+     * Only the server saying no ends a session. A network error, a 5xx, or a page that
+     * isn't our JSON (a proxy's "service waking up") must not sign the user out: the
+     * tokens are kept and the next request tries again.
+     */
+    fun classifyFailure(error: Throwable): RefreshOutcome =
+        if (error is HttpException && error.code() in setOf(400, 401, 403)) {
+            RefreshOutcome.Rejected
+        } else {
+            RefreshOutcome.Unavailable
+        }
+
     /**
      * @param attachedToken the access token this request sent (and got a 401 for)
      * @param currentToken  the access token stored right now, after acquiring the lock
@@ -37,8 +61,12 @@ internal object RefreshCoordinator {
 
 class AuthInterceptor(
     private val tokenStore: AuthTokenStore,
-    private val refreshApi: Lazy<RaghviApiService>,
-    private val onAuthenticationRequired: () -> Unit = {}
+    /** POST /auth/refresh, on a client without this interceptor. */
+    private val refresh: suspend (RefreshRequest) -> AuthTokens,
+    private val onAuthenticationRequired: () -> Unit = {},
+    private val logFailure: (String, Throwable) -> Unit = { message, error ->
+        android.util.Log.w("AuthInterceptor", message, error)
+    }
 ) : Interceptor {
 
     // Serializes refreshes across concurrent requests so the rotating refresh token is used
@@ -74,16 +102,21 @@ class AuthInterceptor(
         }
 
         val response = chain.proceed(authenticatedRequest)
-        if (response.code != 401 || accessToken.isNullOrBlank()) {
+        // With no refresh token there is nothing to try. A missing access token alone (say,
+        // after an interrupted save) is still worth one refresh.
+        if (response.code != 401 || tokenStore.getRefreshToken().isNullOrBlank()) {
             return response
         }
 
-        val newAccessToken = obtainFreshAccessToken(attachedToken = accessToken)
-        if (newAccessToken == null) {
-            // A real refresh failure (expired/invalid refresh token) — the session is over.
-            tokenStore.clearTokens()
-            onAuthenticationRequired()
-            return response
+        val newAccessToken = when (val outcome = obtainFreshAccessToken(attachedToken = accessToken)) {
+            is RefreshOutcome.Refreshed -> outcome.accessToken
+            RefreshOutcome.Rejected -> {
+                tokenStore.clearTokens()
+                onAuthenticationRequired()
+                return response
+            }
+            // Keep the session; this request fails and the next one tries again.
+            RefreshOutcome.Unavailable -> return response
         }
 
         response.close()
@@ -100,24 +133,26 @@ class AuthInterceptor(
      * after the token was already rotated reuses the new token instead of refreshing again
      * (which, with rotation, would fail and wipe the session).
      */
-    private fun obtainFreshAccessToken(attachedToken: String): String? = runBlocking {
+    private fun obtainFreshAccessToken(attachedToken: String?): RefreshOutcome = runBlocking {
         refreshMutex.withLock {
             val current = tokenStore.getAccessToken()
             when (RefreshCoordinator.decide(attachedToken = attachedToken, currentToken = current)) {
-                RefreshAction.REUSE_CURRENT -> current
-                RefreshAction.REFRESH -> refreshTokens()?.access_token
+                RefreshAction.REUSE_CURRENT -> RefreshOutcome.Refreshed(current!!)
+                RefreshAction.REFRESH -> refreshTokens()
             }
         }
     }
 
-    private suspend fun refreshTokens(): AuthTokens? {
-        val refreshToken = tokenStore.getRefreshToken() ?: return null
+    private suspend fun refreshTokens(): RefreshOutcome {
+        val refreshToken = tokenStore.getRefreshToken() ?: return RefreshOutcome.Rejected
         return try {
-            val tokens = refreshApi.value.refresh(RefreshRequest(refreshToken))
+            val tokens = refresh(RefreshRequest(refreshToken))
             tokenStore.saveTokens(tokens.access_token, tokens.refresh_token)
-            tokens
-        } catch (_: Exception) {
-            null
+            RefreshOutcome.Refreshed(tokens.access_token)
+        } catch (e: Exception) {
+            val outcome = RefreshCoordinator.classifyFailure(e)
+            logFailure("Token refresh failed ($outcome)", e)
+            outcome
         }
     }
 }

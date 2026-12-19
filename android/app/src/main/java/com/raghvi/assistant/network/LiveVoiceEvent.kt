@@ -29,7 +29,11 @@ sealed interface LiveVoiceEvent {
         val actionProposal: ActionProposalPayload?
     ) : LiveVoiceEvent
 
-    data class Error(val detail: String) : LiveVoiceEvent
+    /**
+     * [retryable] false means the server already handled the message (it may have saved a
+     * memory or created a proposal), so the app must not send it again by itself.
+     */
+    data class Error(val detail: String, val retryable: Boolean = true) : LiveVoiceEvent
 }
 
 @Serializable
@@ -52,7 +56,7 @@ private data class DoneData(
 )
 
 @Serializable
-private data class ErrorData(val detail: String = "Streaming failed")
+private data class ErrorData(val detail: String = "Streaming failed", val retryable: Boolean = true)
 
 /**
  * Pure (Android-free) parser for a single SSE event, so it can be unit-tested on the JVM.
@@ -82,7 +86,9 @@ object LiveVoiceSseParser {
                         it.action_proposal
                     )
                 }
-                "error" -> LiveVoiceEvent.Error(json.decodeFromString<ErrorData>(data).detail)
+                "error" -> json.decodeFromString<ErrorData>(data).let {
+                    LiveVoiceEvent.Error(it.detail, it.retryable)
+                }
                 else -> null
             }
         } catch (e: SerializationException) {

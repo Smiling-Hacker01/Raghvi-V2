@@ -8,6 +8,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.middleware.auth import get_current_user
 from app.models.password_reset_token import PasswordResetToken
@@ -163,14 +164,30 @@ async def _issue_tokens(session: AsyncSession, user_id: str) -> AuthTokens:
     return AuthTokens(access_token=access_token, refresh_token=refresh_token)
 
 
-async def _get_valid_refresh_token(session: AsyncSession, token: str) -> RefreshToken:
+def _in_reuse_grace(token_record: RefreshToken) -> bool:
+    """True if refresh rotated this token moments ago. The phone may never have received
+    the replacement (the response was lost), so it may present this one once more."""
+    rotated_at = token_record.rotated_at
+    if rotated_at is None:
+        return False  # revoked by logout or revoke-all: never reusable
+    if rotated_at.tzinfo is None:
+        rotated_at = rotated_at.replace(tzinfo=UTC)
+    grace = timedelta(seconds=get_settings().refresh_token_reuse_grace_seconds)
+    return datetime.now(UTC) - rotated_at <= grace
+
+
+async def _get_valid_refresh_token(
+    session: AsyncSession, token: str, allow_rotated: bool = False
+) -> RefreshToken:
     payload = decode_token(token, REFRESH_TOKEN_TYPE)
     token_record = await session.scalar(
         select(RefreshToken).where(RefreshToken.token_hash == hash_token(token))
     )
     if token_record is None or token_record.user_id != payload.get("user_id"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    if token_record.revoked_at is not None:
+    if token_record.revoked_at is not None and not (
+        allow_rotated and _in_reuse_grace(token_record)
+    ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token revoked")
     expires_at = token_record.expires_at
     if expires_at.tzinfo is None:
@@ -215,8 +232,13 @@ async def login(request: LoginRequest, session: DbSession) -> AuthTokens:
 
 @router.post("/refresh", response_model=AuthTokens)
 async def refresh(request: RefreshRequest, session: DbSession) -> AuthTokens:
-    token_record = await _get_valid_refresh_token(session, request.refresh_token)
-    token_record.revoked_at = datetime.now(UTC).replace(tzinfo=None)
+    token_record = await _get_valid_refresh_token(
+        session, request.refresh_token, allow_rotated=True
+    )
+    if token_record.revoked_at is None:
+        now = datetime.now(UTC).replace(tzinfo=None)
+        token_record.revoked_at = now
+        token_record.rotated_at = now
     return await _issue_tokens(session, token_record.user_id)
 
 

@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
+    # A refresh token just replaced by /auth/refresh still works for this many seconds, so
+    # a phone that lost the refresh response (flaky network) is not logged out.
+    refresh_token_reuse_grace_seconds: int = 60
 
     # Security — CORS, rate limiting, headers
     # Comma-separated allowed browser origins; empty means no cross-origin access.

@@ -39,6 +39,13 @@ data class ChatUiState(
     val activePlayingMessageId: String? = null
 )
 
+/**
+ * The server got the message but couldn't reply (or the reply was cut off). It may already
+ * have acted on it, so the app shows the error with a retry button instead of quietly
+ * resending through another endpoint.
+ */
+class LiveReplyFailed(message: String) : Exception(message)
+
 class ChatViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -222,6 +229,7 @@ class ChatViewModel : ViewModel() {
                         handleLiveStreaming(trimmed, historyList, context)
                     } catch (streamError: Exception) {
                         AudioPlayer.stop()
+                        if (streamError is LiveReplyFailed) throw streamError
                         handleLiveNonStreaming(trimmed, historyList, context)
                     }
                 } else {
@@ -260,6 +268,16 @@ class ChatViewModel : ViewModel() {
                     }
                 }
             } catch (e: Exception) {
+                if (e is LiveReplyFailed) {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = e.message,
+                            pendingMessageRetry = trimmed
+                        )
+                    }
+                    return@launch
+                }
                 // If live Gemini mode fails, fallback to standard send
                 try {
                     val fallback = ApiClient.authApi.sendMessage(ChatSendRequest(content = trimmed))
@@ -309,37 +327,55 @@ class ChatViewModel : ViewModel() {
         var hindiText: String? = null
         var provider: String? = null
         var proposal: ActionProposalPayload? = null
+        var accepted = false
 
-        LiveVoiceStreamClient.stream(message = trimmed, mode = "chat", history = historyList)
-            .collect { event ->
-                when (event) {
-                    is LiveVoiceEvent.Meta -> Unit // user bubble already shown optimistically
-                    is LiveVoiceEvent.Audio -> {
-                        val b64 = event.audioBase64
-                        if (!b64.isNullOrBlank()) {
-                            chunks.add(b64)
-                            if (autoPlay) {
-                                if (!started) {
-                                    AudioPlayer.beginStream(context!!, msgId)
-                                    started = true
+        try {
+            LiveVoiceStreamClient.stream(message = trimmed, mode = "chat", history = historyList)
+                .collect { event ->
+                    when (event) {
+                        // The server has the message now; from here on it must not be resent.
+                        is LiveVoiceEvent.Meta -> accepted = true
+                        is LiveVoiceEvent.Audio -> {
+                            val b64 = event.audioBase64
+                            if (!b64.isNullOrBlank()) {
+                                chunks.add(b64)
+                                if (autoPlay) {
+                                    if (!started) {
+                                        AudioPlayer.beginStream(context!!, msgId)
+                                        started = true
+                                    }
+                                    AudioPlayer.enqueueStream(b64)
                                 }
-                                AudioPlayer.enqueueStream(b64)
                             }
                         }
+                        is LiveVoiceEvent.Done -> {
+                            finalMessage = event.assistantMessage
+                            hindiText = event.hindiText
+                            provider = event.provider
+                            proposal = event.actionProposal
+                        }
+                        is LiveVoiceEvent.Error ->
+                            if (event.retryable) throw IllegalStateException(event.detail)
+                            else throw LiveReplyFailed(event.detail)
                     }
-                    is LiveVoiceEvent.Done -> {
-                        finalMessage = event.assistantMessage
-                        hindiText = event.hindiText
-                        provider = event.provider
-                        proposal = event.actionProposal
-                    }
-                    is LiveVoiceEvent.Error -> throw IllegalStateException(event.detail)
                 }
+        } catch (e: Exception) {
+            if (accepted && e !is LiveReplyFailed && e !is kotlinx.coroutines.CancellationException) {
+                throw LiveReplyFailed(
+                    "The connection dropped before Raghvi's reply arrived. " +
+                        "Check the chat before sending it again."
+                )
             }
+            throw e
+        }
 
         if (autoPlay && started) AudioPlayer.endStream()
 
-        val text = finalMessage ?: throw IllegalStateException("Stream ended without a reply")
+        val text = finalMessage ?: if (accepted) {
+            throw LiveReplyFailed("Raghvi's reply didn't arrive. Check the chat before sending it again.")
+        } else {
+            throw IllegalStateException("Stream ended without a reply")
+        }
 
         val assistantMsg = ChatMessage(
             id = msgId,
@@ -367,9 +403,15 @@ class ChatViewModel : ViewModel() {
         historyList: List<Map<String, String>>,
         context: Context?
     ) {
-        val liveResponse = ApiClient.authApi.sendLiveGeminiVoice(
-            LiveGeminiVoiceRequest(message = trimmed, mode = "chat", history = historyList)
-        )
+        val liveResponse = try {
+            ApiClient.authApi.sendLiveGeminiVoice(
+                LiveGeminiVoiceRequest(message = trimmed, mode = "chat", history = historyList)
+            )
+        } catch (e: retrofit2.HttpException) {
+            // 503: the server handled the message but no AI provider could answer.
+            if (e.code() == 503) throw LiveReplyFailed(friendlyError(e, "Raghvi couldn't reply just now."))
+            throw e
+        }
         val assistantMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             role = "assistant",
