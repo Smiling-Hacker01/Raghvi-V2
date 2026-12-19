@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.chat
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import com.raghvi.assistant.ui.theme.RaghviTheme
 import android.content.Intent
 import android.provider.Settings
@@ -49,20 +51,20 @@ fun WhatsAppDraftCard(
         .contains(context.packageName)
 
     Card(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, RaghviTheme.colors.success.copy(alpha = 0.5f))
+        border = androidx.compose.foundation.BorderStroke(Sizes.hairline, RaghviTheme.colors.success.copy(alpha = 0.5f))
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(Spacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.AutoMirrored.Filled.Chat,
                     contentDescription = null,
                     tint = RaghviTheme.colors.success,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(Sizes.iconMd)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(Spacing.sm))
                 Text(
                     "WhatsApp message — not sent yet",
                     style = MaterialTheme.typography.labelLarge,
@@ -77,20 +79,20 @@ fun WhatsAppDraftCard(
                 )
                 return@Column
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Text("To: ${request.contact}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
             Text(
                 "\"${request.message}\"",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(Spacing.md))
 
             when (result) {
                 null, is WhatsAppActions.Result.Failed -> {
                     result?.let {
                         Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(Spacing.sm))
                     }
                     Button(
                         onClick = onSend,
@@ -107,7 +109,7 @@ fun WhatsAppDraftCard(
             }
 
             if (!listenerOn && result == null) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 Text(
                     "Notification access is off, so I'll open WhatsApp for you to send it. " +
                         "Turn it on to let me reply in chats that have a notification showing.",

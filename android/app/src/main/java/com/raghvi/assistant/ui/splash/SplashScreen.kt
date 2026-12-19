@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.splash
 
+import androidx.compose.material3.MaterialTheme
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -30,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.raghvi.assistant.ui.theme.BrandGradientEnd
 import com.raghvi.assistant.ui.theme.BrandGradientMid
 import com.raghvi.assistant.ui.theme.BrandGradientStart
@@ -79,18 +80,18 @@ fun SplashScreen(onTimeout: () -> Unit) {
                     modifier = Modifier.size(48.dp)
                 )
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(Spacing.xl))
             Text(
                 text = "Raghvi",
                 color = Color.White,
-                fontSize = 40.sp,
+                style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = "Your personal companion",
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center
             )
         }

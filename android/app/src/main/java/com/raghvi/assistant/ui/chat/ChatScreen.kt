@@ -81,7 +81,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.material.icons.filled.Chat
@@ -626,8 +625,8 @@ fun ActionProposalCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
-        shape = RoundedCornerShape(16.dp),
+            .padding(top = Spacing.sm),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
@@ -636,7 +635,7 @@ fun ActionProposalCard(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         )
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(Spacing.lg)) {
             when (action.action_type) {
                 in setOf("reschedule_meeting", "cancel_meeting", "update_meeting_attendees") ->
                     CalendarChangeContent(action, meetingState, onConfirmMeeting)
@@ -659,9 +658,9 @@ fun ActionProposalCard(
                             imageVector = Icons.Default.VideoCall,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(Sizes.iconMd)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(Spacing.sm))
                         Text(
                             "Meeting",
                             style = MaterialTheme.typography.labelLarge,
@@ -669,7 +668,7 @@ fun ActionProposalCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
                     Text(
                         title,
                         style = MaterialTheme.typography.bodyMedium,
@@ -687,7 +686,7 @@ fun ActionProposalCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
 
                     when (state) {
                         MeetingCardState.AwaitingConfirmation, MeetingCardState.Sending -> {
@@ -697,7 +696,7 @@ fun ActionProposalCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(Spacing.sm))
                             Button(
                                 onClick = { proposalId?.let(onConfirmMeeting) },
                                 enabled = !sending && proposalId != null,
@@ -705,13 +704,13 @@ fun ActionProposalCard(
                             ) {
                                 if (sending) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
+                                        modifier = Modifier.size(Sizes.iconSm),
+                                        strokeWidth = Spacing.xxs
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Sending…", fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(Spacing.sm))
+                                    Text("Sending…", style = MaterialTheme.typography.labelMedium)
                                 } else {
-                                    Text("Confirm & send invites", fontSize = 12.sp)
+                                    Text("Confirm & send invites", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -724,9 +723,9 @@ fun ActionProposalCard(
                                 else MaterialTheme.colorScheme.error
                             )
                             if (state.meetLink != null || state.eventLink != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(Spacing.sm))
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     state.meetLink?.let { link ->
@@ -734,7 +733,7 @@ fun ActionProposalCard(
                                             onClick = { openLink(context, link) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text("Join Meet", fontSize = 12.sp)
+                                            Text("Join Meet", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                     state.eventLink?.let { link ->
@@ -742,7 +741,7 @@ fun ActionProposalCard(
                                             onClick = { openLink(context, link) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text("Open in Calendar", fontSize = 12.sp)
+                                            Text("Open in Calendar", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -761,9 +760,9 @@ fun ActionProposalCard(
                             imageVector = Icons.Default.Email,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(Sizes.iconMd)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(Spacing.sm))
                         Text(
                             "Email Draft",
                             style = MaterialTheme.typography.labelLarge,
@@ -771,7 +770,7 @@ fun ActionProposalCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     if (recipient.isNotBlank()) {
                         Text(
                             "To: $recipient",
@@ -785,14 +784,14 @@ fun ActionProposalCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (body.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(Spacing.xxs))
                         Text(
                             body.take(120) + if (body.length > 120) "..." else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(
                         onClick = {
                             val res = ActionDispatcher.dispatchAction(context, "draft_email", action.parameters)
@@ -808,7 +807,7 @@ fun ActionProposalCard(
                             containerColor = MaterialTheme.colorScheme.primary
                         )
                     ) {
-                        Text(if (isDispatched) "Opened ✓" else "Open in Email App", fontSize = 13.sp)
+                        Text(if (isDispatched) "Opened ✓" else "Open in Email App", style = MaterialTheme.typography.labelLarge)
                     }
                 }
 
@@ -840,23 +839,23 @@ fun ClockActionStatus(result: ClockActions.ClockResult?, onRetry: () -> Unit) {
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = container,
-        modifier = Modifier.padding(top = 8.dp)
+        modifier = Modifier.padding(top = Spacing.sm)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Alarm,
                     contentDescription = null,
                     tint = content,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(Sizes.iconMd)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(Spacing.sm))
                 Text(shown.message, style = MaterialTheme.typography.bodySmall, color = content)
             }
             if (shown is ClockActions.ClockResult.SentToClock || shown is ClockActions.ClockResult.Failed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(top = Spacing.sm)) {
                     if (shown is ClockActions.ClockResult.Failed) {
                         TextButton(onClick = onRetry) { Text("Try again") }
                     }

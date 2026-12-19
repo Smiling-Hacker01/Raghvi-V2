@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.forgotpassword
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -122,10 +124,10 @@ fun ForgotPasswordScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(Spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(Spacing.lg))
             BrandMark(size = 64.dp)
             Spacer(Modifier.height(20.dp))
             Text(
@@ -133,7 +135,7 @@ fun ForgotPasswordScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 if (codeSent)
                     "Enter the 6-digit code we emailed you and choose a new password."
@@ -142,7 +144,7 @@ fun ForgotPasswordScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(Spacing.xl))
 
             OutlinedTextField(
                 value = email,
@@ -155,7 +157,7 @@ fun ForgotPasswordScreen(
             )
 
             if (codeSent) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(Spacing.md))
                 OutlinedTextField(
                     value = code,
                     onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) },
@@ -164,7 +166,7 @@ fun ForgotPasswordScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(Spacing.md))
                 OutlinedTextField(
                     value = newPassword,
                     onValueChange = { newPassword = it },
@@ -189,14 +191,14 @@ fun ForgotPasswordScreen(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(Spacing.lg))
             infoMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
             }
             errorMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
             }
 
             Button(
@@ -206,8 +208,8 @@ fun ForgotPasswordScreen(
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(Sizes.iconMd),
+                        strokeWidth = Spacing.xxs,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {

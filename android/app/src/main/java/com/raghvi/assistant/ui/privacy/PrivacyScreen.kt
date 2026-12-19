@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.privacy
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -206,8 +208,8 @@ fun PrivacyScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(Spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.lg)
         ) {
             statusMessage?.let {
                 Card(
@@ -216,7 +218,7 @@ fun PrivacyScreen(
                 ) {
                     Text(
                         it,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(Spacing.md),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -224,9 +226,9 @@ fun PrivacyScreen(
 
             // Account — profile details
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Your account", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     if (profileUsername.isNotBlank()) {
                         Text(
                             "Signed in as $profileUsername",
@@ -234,7 +236,7 @@ fun PrivacyScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     OutlinedTextField(
                         value = profileName,
                         onValueChange = { profileName = it },
@@ -242,7 +244,7 @@ fun PrivacyScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
                     OutlinedTextField(
                         value = profilePhone,
                         onValueChange = { profilePhone = it },
@@ -250,7 +252,7 @@ fun PrivacyScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(
                         onClick = {
                             scope.launch {
@@ -278,12 +280,12 @@ fun PrivacyScreen(
                         Text(if (isSavingProfile) "Saving…" else "Save profile")
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg))
                     androidx.compose.material3.HorizontalDivider()
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg))
 
                     Text("Change password", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
                     OutlinedTextField(
                         value = currentPassword,
                         onValueChange = { currentPassword = it },
@@ -293,7 +295,7 @@ fun PrivacyScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
                     OutlinedTextField(
                         value = newPassword,
                         onValueChange = { newPassword = it },
@@ -308,7 +310,7 @@ fun PrivacyScreen(
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(
                         onClick = {
                             scope.launch {
@@ -340,15 +342,15 @@ fun PrivacyScreen(
 
             // Proactive Briefing Opt-In
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Proactive Daily Briefing", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Receive daily morning summaries of pending tasks and reminders. Quiet hours (10 PM to 7 AM) are strictly respected.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -377,15 +379,15 @@ fun PrivacyScreen(
 
             // Voice & Speech Synthesis Preferences
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Voice & Speech", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Choose how Raghvi speaks and set your wake word.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -408,7 +410,7 @@ fun PrivacyScreen(
                             }
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -451,22 +453,22 @@ fun PrivacyScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.lg))
+                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.xs))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
 
                     Text(
                         "Make Raghvi sound like you",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Upload a 10–30s clip of your voice (.mp3, .wav, .m4a) and Raghvi can reply in your own voice.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
 
                     // Active Voice Status Chip
                     Row(
@@ -494,8 +496,8 @@ fun PrivacyScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+                                Spacer(modifier = Modifier.width(Spacing.xs))
                                 Text("Reset to Default")
                             }
                         } else {
@@ -506,7 +508,7 @@ fun PrivacyScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
 
                     OutlinedTextField(
                         value = customVoiceName,
@@ -516,15 +518,15 @@ fun PrivacyScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(Spacing.sm))
 
                     if (isCloningVoice) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 4.dp)
+                            modifier = Modifier.padding(vertical = Spacing.xs)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
+                            CircularProgressIndicator(modifier = Modifier.size(Sizes.iconMd), strokeWidth = Spacing.xxs)
+                            Spacer(modifier = Modifier.width(Spacing.sm))
                             Text("Cloning your voice... Please wait", style = MaterialTheme.typography.bodySmall)
                         }
                     } else {
@@ -532,8 +534,8 @@ fun PrivacyScreen(
                             onClick = { voicePickerLauncher.launch("audio/*") },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(Sizes.iconMd))
+                            Spacer(modifier = Modifier.width(Spacing.sm))
                             Text("Feed Voice Audio for Cloning")
                         }
                     }
@@ -542,15 +544,15 @@ fun PrivacyScreen(
 
             // Connected Accounts & Communications — managed on a dedicated screen
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Connected Accounts & Communications", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Connect Gmail and WhatsApp, sync your inbox, and manage linked accounts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(onClick = onNavigateToIntegrations) {
                         Text("Manage Integrations")
                     }
@@ -559,15 +561,15 @@ fun PrivacyScreen(
 
             // Data Export
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Data Portability & Export", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Download a structured JSON archive of all your personal data, including chat history, memories, tasks, and subscriptions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(
                         onClick = {
                             scope.launch {
@@ -594,15 +596,15 @@ fun PrivacyScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f))
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(Spacing.lg)) {
                     Text("Danger Zone", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Spacing.xs))
                     Text(
                         "Permanently delete your account and all associated conversations, memories, and task records. This action cannot be undone.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(Spacing.md))
                     Button(
                         onClick = { showDeleteConfirmDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)

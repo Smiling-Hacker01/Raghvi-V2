@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.login
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -82,20 +84,20 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         BrandMark()
         Spacer(modifier = Modifier.height(20.dp))
         Text("Welcome back", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(Spacing.xs))
         Text(
             "Sign in to continue with Raghvi",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(Spacing.xl))
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
@@ -103,7 +105,7 @@ fun LoginScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(Spacing.md))
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
@@ -121,10 +123,10 @@ fun LoginScreen(
             },
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(Spacing.lg))
         errorMessage?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(Spacing.md))
         }
         Button(
             onClick = { submitLogin() },
@@ -133,8 +135,8 @@ fun LoginScreen(
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(Sizes.iconMd),
+                    strokeWidth = Spacing.xxs,
                     color = MaterialTheme.colorScheme.onPrimary
                 )
             } else {
@@ -147,7 +149,7 @@ fun LoginScreen(
         ) {
             Text("Forgot password?")
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(Spacing.sm))
         androidx.compose.foundation.layout.Row(
             verticalAlignment = Alignment.CenterVertically
         ) {

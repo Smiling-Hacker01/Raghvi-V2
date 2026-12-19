@@ -37,6 +37,7 @@ object Spacing {
 object Sizes {
     /** Smallest touch target (accessibility). */
     val touchTarget = 48.dp
+    val iconXs = 12.dp
     val iconSm = 16.dp
     val iconMd = 20.dp
     val iconLg = 24.dp

@@ -1,5 +1,6 @@
 package com.raghvi.assistant.ui.components
 
+import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +39,7 @@ fun RaghviEmptyState(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(32.dp),
+            .padding(Spacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -49,7 +50,7 @@ fun RaghviEmptyState(
             tint = MaterialTheme.colorScheme.outlineVariant,
             modifier = Modifier.size(72.dp)
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Spacing.lg))
         Text(
             title,
             style = MaterialTheme.typography.titleMedium,
@@ -57,7 +58,7 @@ fun RaghviEmptyState(
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(Spacing.sm))
         Text(
             subtitle,
             style = MaterialTheme.typography.bodyMedium,

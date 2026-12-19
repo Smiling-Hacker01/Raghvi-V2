@@ -1,5 +1,7 @@
 package com.raghvi.assistant.ui.integrations
 
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -134,13 +136,13 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(Spacing.lg)
                 .verticalScroll(rememberScrollState())
         ) {
             Text("Connected accounts", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             when (val state = accountsState) {
-                AccountsState.Loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                AccountsState.Loading -> CircularProgressIndicator(modifier = Modifier.size(Sizes.iconLg))
                 is AccountsState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         state.message,
@@ -162,13 +164,13 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                 } else {
                     state.accounts.forEach { account ->
                         Card(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                                modifier = Modifier.padding(start = Spacing.md, top = Spacing.sm, bottom = Spacing.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -275,7 +277,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
             )
 
             statusMessage?.let {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(Spacing.lg))
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -292,11 +294,11 @@ private fun IntegrationRow(
     onAction: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = Spacing.md)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
                 subtitle,
