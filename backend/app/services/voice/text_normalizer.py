@@ -1,6 +1,9 @@
 """Conversational text normalizer for high-fidelity, consistent TTS synthesis."""
 
+import html
 import re
+
+from app.services.voice.symbol_speech import speak_symbols, strip_leftover_symbols
 
 # Comprehensive emoji regex covering standard Unicode emojis and pictographs
 _EMOJI_PATTERN = re.compile(
@@ -18,7 +21,9 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     Transformations:
     - Strips code fences and inline backticks
     - Strips markdown headers, bold, italics, strikethrough, blockquotes
-    - Normalizes markdown links to their anchor text and removes raw URLs
+    - Normalizes markdown links to their anchor text
+    - Speaks symbols naturally: URLs/emails as "example dot com", currency, %, &, maths,
+      @mentions, #tags, C++/C#, file names (see ``symbol_speech``)
     - Normalizes bullet points and numbered lists into naturally paused sentences
     - Strips emojis and stray symbols that cause neural vocoder stumbling
     - Normalizes common abbreviations ('AI' -> 'A.I.', 'e.g.' -> 'for example')
@@ -28,10 +33,12 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     if not text:
         return ""
 
-    cleaned = text
+    # 0. Decode HTML entities (&amp; &#36; &nbsp;) so their symbols are spoken, not spelled.
+    cleaned = html.unescape(text).replace("\u00a0", " ")
 
-    # 1. Remove XML/HTML residue tags (e.g., <thought>, <chat_text>, <emotion>, <voice_text>)
-    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    # 1. Remove XML/HTML residue tags (e.g., <thought>, <chat_text>, <emotion>, <voice_text>).
+    # Only tag-shaped text matches, so a comparison like "5 < 10 and 20 > 3" survives.
+    cleaned = re.sub(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>", " ", cleaned)
 
     # 2. Handle code blocks: replace multi-line code fences with a brief conversational phrase
     cleaned = re.sub(
@@ -46,8 +53,8 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     # 3. Clean markdown links: [text](http://...) -> text
     cleaned = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", cleaned)
 
-    # 4. Remove standalone URLs (http:// or https://)
-    cleaned = re.sub(r"https?://\S+", " ", cleaned)
+    # 4. Speak symbols the way a person would (URLs, emails, money, %, &, maths, tags).
+    cleaned = speak_symbols(cleaned, is_hindi=is_hindi)
 
     # 5. Clean markdown headers (# Header -> Header.)
     cleaned = re.sub(r"^\s*#{1,6}\s+(.+)$", r"\1.", cleaned, flags=re.MULTILINE)
@@ -82,15 +89,18 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     # 10. Expand common abbreviations for natural acoustic prosody
     abbreviations = [
         (r"\bAI\b", "A.I."),
-        (r"\be\.g\.,?\b", "for example"),
-        (r"\bi\.e\.,?\b", "that is"),
-        (r"\betc\.\b", "etcetera"),
-        (r"\bvs\.\b", "versus"),
+        (r"\be\.g\.,?(?!\w)", "for example"),
+        (r"\bi\.e\.,?(?!\w)", "that is"),
+        (r"\betc\.(?!\w)", "etcetera."),  # keep the full stop as a pause
+        (r"\bvs\.?(?!\w)", "versus"),
         (r"\bAPI\b", "A.P.I."),
         (r"\bUI\b", "U.I."),
     ]
     for pattern, replacement in abbreviations:
         cleaned = re.sub(pattern, replacement, cleaned)
+
+    # 10b. Drop symbols that carry no spoken meaning so they are never read literally.
+    cleaned = strip_leftover_symbols(cleaned)
 
     # 11. Pronunciation Normalization for Raghvi's name
     if is_hindi:
