@@ -296,6 +296,14 @@ class ChatService:
                         comm_context_str = (
                             CommunicationService.meeting_awaiting_confirmation_context(proposal)
                         )
+                        # Same card as live chat: the user confirms before invites go out.
+                        action_proposal = {
+                            "proposal_id": str(proposal.id),
+                            "action_type": "schedule_meeting",
+                            "parameters": proposal.parameters or {},
+                            "description": proposal.description,
+                            "meet_link": None,
+                        }
             except Exception as e:
                 logger.warning(f"Communication processing error: {e}")
 
