@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import AsyncGenerator
+from datetime import date, timedelta
 from uuid import uuid4
 
 import httpx
@@ -194,7 +195,7 @@ async def test_communications_full_api_workflow(client: httpx.AsyncClient) -> No
         headers=headers,
         json={
             "title": "Quarterly Strategy Review",
-            "date": "2026-10-20",
+            "date": (date.today() + timedelta(days=7)).isoformat(),
             "time": "15:00",
             "attendees": ["aman@company.com", "simran@work.com"],
         },
