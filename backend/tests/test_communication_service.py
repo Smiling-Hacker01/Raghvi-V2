@@ -64,22 +64,21 @@ def test_draft_human_email_reply_no_ai_giveaways() -> None:
     assert "tomorrow evening" in draft or "draft" in draft
 
 
-def test_draft_human_whatsapp_reply_warm_and_natural() -> None:
+def test_whatsapp_reply_is_only_ever_the_users_own_words() -> None:
     msg = CommunicationItem(
         user_id="user_123",
         channel="whatsapp",
         sender="+919876543210",
         sender_name="Priya",
-        recipient="vishal",
+        recipient="me",
         body="Kal shaam ko coffee chalenge kya?",
     )
 
-    draft = CommunicationService.draft_human_whatsapp_reply([msg])
-
-    # Must sound like a real person texting
-    assert "AI" not in draft
-    assert "assistant" not in draft.lower()
-    assert "Haan" in draft or "milte" in draft or "done" in draft
+    # No canned "Haan bilkul! Shaam ko 5 baje…" invented on the user's behalf.
+    with pytest.raises(ValueError):
+        CommunicationService.draft_human_whatsapp_reply([msg])
+    draft = CommunicationService.draft_human_whatsapp_reply([msg], "Haan, 6 baje chalte hain")
+    assert draft == "Haan, 6 baje chalte hain"
 
 
 def test_parse_communication_intent_detection() -> None:
@@ -99,11 +98,10 @@ def test_parse_communication_intent_detection() -> None:
     assert mail_intent["type"] == "check_email"
     assert mail_intent["sender"] == "Rahul"
 
-    # 3. WhatsApp check
-    wa_intent = CommunicationService.parse_communication_intent("Raghvi check whatsapp from Priya")
-    assert wa_intent is not None
-    assert wa_intent["type"] == "check_whatsapp"
-    assert wa_intent["sender"] == "Priya"
+    # 3. WhatsApp is handled by its own parser, not the email/meeting one
+    assert (
+        CommunicationService.parse_communication_intent("Raghvi check whatsapp from Priya") is None
+    )
 
 
 async def test_communications_full_api_workflow(client: httpx.AsyncClient) -> None:
@@ -178,15 +176,19 @@ async def test_communications_full_api_workflow(client: httpx.AsyncClient) -> No
     assert wa_list.json()[0]["body"] == "Kahan ho? Ready ho gaye?"
 
     # 8. Draft human WhatsApp reply
+    # Without the user's words there is nothing to send: no invented reply.
     wa_draft_res = await client.post(
         "/communications/whatsapp/draft-reply?sender=Simran",
         headers=headers,
     )
+    assert wa_draft_res.status_code == 422
+    wa_draft_res = await client.post(
+        "/communications/whatsapp/draft-reply?sender=Simran",
+        headers=headers,
+        json={"user_instructions": "Bas 5 minute, nikal raha hoon"},
+    )
     assert wa_draft_res.status_code == 200
-    wa_draft_data = wa_draft_res.json()
-    assert "AI" not in wa_draft_data["draft_reply"]
-    assert "assistant" not in wa_draft_data["draft_reply"].lower()
-    assert "nikal" in wa_draft_data["draft_reply"] or "minute" in wa_draft_data["draft_reply"]
+    assert wa_draft_res.json()["draft_reply"] == "Bas 5 minute, nikal raha hoon"
 
     # 9. Schedule meeting
     sched_res = await client.post(

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.actions.ClockActions.ClockResult
+import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ChatMessage
@@ -63,6 +64,26 @@ class ChatViewModel : ViewModel() {
             // Application context: the Activity must not be held across the verify wait.
             val result = ClockActions.run(context.applicationContext, action.action_type, action.parameters)
             _clockResults.update { it + (message.id to result) }
+        }
+    }
+
+    // Outcome of WhatsApp sends the user confirmed, keyed by assistant message id.
+    private val _whatsAppResults = MutableStateFlow<Map<String, WhatsAppActions.Result>>(emptyMap())
+    val whatsAppResults: StateFlow<Map<String, WhatsAppActions.Result>> = _whatsAppResults.asStateFlow()
+
+    /** The user tapped Send on a WhatsApp draft: send it and record what really happened. */
+    fun sendWhatsApp(messageId: String, context: Context) {
+        if (_whatsAppResults.value[messageId] == WhatsAppActions.Result.Sending) return
+        val params = _uiState.value.messages.firstOrNull { it.id == messageId }?.action_proposal?.parameters ?: return
+        val request = WhatsAppActions.parse(params)
+        if (request == null) {
+            _whatsAppResults.update { it + (messageId to WhatsAppActions.Result.Failed("This draft is incomplete.")) }
+            return
+        }
+        _whatsAppResults.update { it + (messageId to WhatsAppActions.Result.Sending) }
+        viewModelScope.launch {
+            val result = WhatsAppActions.send(context, request)
+            _whatsAppResults.update { it + (messageId to result) }
         }
     }
 

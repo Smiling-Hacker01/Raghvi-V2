@@ -42,6 +42,11 @@
             </intent-filter>
         </activity>
 
+        <!-- "Send" button on a WhatsApp confirmation notification (own app only). -->
+        <receiver
+            android:name=".actions.WhatsAppSendReceiver"
+            android:exported="false" />
+
         <service
             android:name=".notifications.WhatsAppNotificationListenerService"
             android:label="Raghvi WhatsApp Sync"

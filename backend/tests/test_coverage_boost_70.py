@@ -370,28 +370,14 @@ def test_communication_draft_human_whatsapp_replies():
     )
     assert "10 minute" in reply
 
-    # Automated contextual replies (kahan keyword)
-    reply_kahan = CommunicationService.draft_human_whatsapp_reply(recent_messages=items)
-    assert "nikal" in reply_kahan or "10 minute" in reply_kahan
-
-    # Coffee / meet keywords
-    items_meet = [
-        CommunicationItem(
-            id=uuid4(),
-            user_id="user1",
-            sender="+919876543210",
-            sender_name="Rahul",
-            recipient="me",
-            body="Coffee pe milte hain shaam ko?",
-            channel="whatsapp",
+    # No instruction -> no invented reply, for any context (even an empty one)
+    for msgs in (items, []):
+        with pytest.raises(ValueError):
+            CommunicationService.draft_human_whatsapp_reply(recent_messages=msgs)
+    with pytest.raises(ValueError):
+        CommunicationService.draft_human_whatsapp_reply(
+            recent_messages=items, user_instructions="  "
         )
-    ]
-    reply_meet = CommunicationService.draft_human_whatsapp_reply(recent_messages=items_meet)
-    assert "milte" in reply_meet or "done" in reply_meet
-
-    # Empty list fallback
-    reply_empty = CommunicationService.draft_human_whatsapp_reply(recent_messages=[])
-    assert "done" in reply_empty or "baat" in reply_empty
 
 
 def test_communication_intent_parser():
@@ -409,11 +395,14 @@ def test_communication_intent_parser():
     assert intent_email["type"] == "check_email"
     assert intent_email["account_label"] == "work"
 
-    # WhatsApp check
-    intent_wa = CommunicationService.parse_communication_intent(
-        "Check new whatsapp message from Priya"
+    # WhatsApp now has its own parser (whatsapp_commands); this one ignores it
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    assert (
+        CommunicationService.parse_communication_intent("Check new whatsapp message from Priya")
+        is None
     )
-    assert intent_wa["type"] == "check_whatsapp"
+    assert parse_whatsapp_command("Check new whatsapp message from Priya").kind == "check"
 
     # Non-communication casual message
     intent_none = CommunicationService.parse_communication_intent(

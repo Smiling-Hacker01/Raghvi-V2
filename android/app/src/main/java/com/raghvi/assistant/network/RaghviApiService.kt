@@ -685,7 +685,9 @@ data class SeedCommunicationRequest(
     val body: String,
     val thread_id: String? = null,
     val account_id: String? = null,
-    val account_label: String? = null
+    val account_label: String? = null,
+    /** ISO-8601 time the message arrived (from the notification), for de-duplication. */
+    val received_at: String? = null
 )
 
 // Communications & Meeting Scheduler Models

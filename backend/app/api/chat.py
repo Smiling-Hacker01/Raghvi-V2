@@ -434,6 +434,20 @@ async def _resolve_comm_context(
     if device_command:
         return device_command.prompt_context(), device_command.action_dict()
 
+    from app.services.whatsapp_commands import parse_whatsapp_command, resolve_whatsapp_command
+
+    whatsapp_command = parse_whatsapp_command(msg)
+    if whatsapp_command:
+        try:
+            return await resolve_whatsapp_command(whatsapp_command, user_id, session)
+        except Exception as e:
+            logger.warning(f"WhatsApp lookup failed in live voice: {e}")
+            return (
+                "[WHATSAPP: LOOKUP FAILED] Tell the user you couldn't check WhatsApp "
+                "messages right now. Do not guess or claim anything was sent.",
+                None,
+            )
+
     comm_intent = CommunicationService.parse_communication_intent(msg)
     if not comm_intent:
         return None, None
@@ -482,42 +496,6 @@ async def _resolve_comm_context(
                     },
                     "description": f"Reply to {target.sender_name}",
                 }
-
-        elif itype == "check_whatsapp":
-            sender = comm_intent.get("sender")
-            msgs = await CommunicationService.get_whatsapp_messages(
-                user_id=u_id, sender_name=sender, limit=4, session=db_sess
-            )
-            if msgs:
-                m_list = [f"{m.sender_name}: '{m.body}'" for m in msgs]
-                comm_context = "Recent WhatsApp messages:\n" + "\n".join(m_list)
-            else:
-                comm_context = f"No new WhatsApp messages from {sender or 'contacts'}."
-
-        elif itype == "reply_whatsapp":
-            sender = comm_intent.get("sender") or "Contact"
-            msgs = await CommunicationService.get_whatsapp_messages(
-                user_id=u_id, sender_name=sender, limit=5, session=db_sess
-            )
-            fallback_reply = comm_intent.get("instructions") or "Haan main pahuch raha hoon."
-            draft = (
-                CommunicationService.draft_human_whatsapp_reply(
-                    recent_messages=msgs,
-                    user_instructions=comm_intent.get("instructions"),
-                )
-                if msgs
-                else fallback_reply
-            )
-            recipient = msgs[0].sender if msgs else sender
-            comm_context = f"Drafted WhatsApp reply to {sender}: '{draft}'"
-            action_proposal_dict = {
-                "action_type": "send_whatsapp_message",
-                "parameters": {
-                    "recipient": recipient,
-                    "message": draft,
-                },
-                "description": f"Send WhatsApp message to {sender}",
-            }
 
         elif itype == "schedule_meeting":
             proposal = await CommunicationService.schedule_meeting_action(

@@ -1,10 +1,12 @@
 """Communication endpoints — emails, WhatsApp, context-aware human replies, and meetings."""
 
 import logging
+from datetime import UTC
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
@@ -206,10 +208,14 @@ async def draft_whatsapp_reply(
         )
 
     instructions = request.user_instructions if request else None
-    draft_text = CommunicationService.draft_human_whatsapp_reply(
-        recent_messages=recent_msgs,
-        user_instructions=instructions,
-    )
+    try:
+        draft_text = CommunicationService.draft_human_whatsapp_reply(
+            recent_messages=recent_msgs,
+            user_instructions=instructions,
+        )
+    except ValueError as e:
+        # No words from the user: never invent a reply on their behalf.
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
 
     return DraftReplyResponse(
         draft_reply=draft_text,
@@ -293,8 +299,31 @@ async def seed_incoming_communication(
     current_user: CurrentUser,
     session: DbSession,
 ) -> dict[str, str]:
-    """Seed incoming email or WhatsApp message for testing and synchronization."""
+    """Store an incoming email or WhatsApp message captured on the phone.
+
+    WhatsApp re-posts a chat's notification on every new message, so the phone may send
+    the same message more than once: an exact repeat (same chat, sender, text and time)
+    is recognised and not stored twice.
+    """
     target_account_uuid = UUID(str(request.account_id)) if request.account_id else None
+    received_at = None
+    if request.received_at is not None:
+        ts = request.received_at
+        received_at = ts.astimezone(UTC).replace(tzinfo=None) if ts.tzinfo else ts
+        existing = await session.scalar(
+            select(CommunicationItem.id).where(
+                CommunicationItem.user_id == str(current_user.id),
+                CommunicationItem.channel == request.channel,
+                CommunicationItem.sender_name == request.sender_name,
+                CommunicationItem.body == request.body,
+                CommunicationItem.received_at == received_at,
+                (CommunicationItem.thread_id == request.thread_id)
+                if request.thread_id is not None
+                else CommunicationItem.thread_id.is_(None),
+            )
+        )
+        if existing is not None:
+            return {"id": str(existing), "status": "duplicate"}
     item = CommunicationItem(
         user_id=str(current_user.id),
         channel=request.channel,
@@ -308,6 +337,8 @@ async def seed_incoming_communication(
         account_label=request.account_label,
         is_read=False,
     )
+    if received_at is not None:
+        item.received_at = received_at
     session.add(item)
     await session.commit()
     await session.refresh(item)
