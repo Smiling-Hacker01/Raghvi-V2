@@ -1,10 +1,12 @@
 """Connected accounts API — manage multiple email & messaging accounts with per-user encryption."""
 
 import logging
+from html import escape
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
@@ -39,11 +41,9 @@ async def get_provider_presets() -> list[ProviderPresetResponse]:
     return ConnectedAccountService.get_presets()
 
 
-@router.get(
-    "",
-    response_model=list[ConnectedAccountResponse],
-    dependencies=[Depends(require_premium)],
-)
+# Listing and disconnecting are never paywalled: a user must always be able to see
+# and remove the accounts they connected, even after their premium access lapses.
+@router.get("", response_model=list[ConnectedAccountResponse])
 async def list_connected_accounts(
     current_user: CurrentUser,
     session: DbSession,
@@ -130,11 +130,7 @@ async def update_connected_account(
     return ConnectedAccountService.to_response(account)
 
 
-@router.delete(
-    "/{account_id}",
-    status_code=status.HTTP_200_OK,
-    dependencies=[Depends(require_premium)],
-)
+@router.delete("/{account_id}", status_code=status.HTTP_200_OK)
 async def disconnect_account(
     account_id: UUID,
     current_user: CurrentUser,
@@ -199,33 +195,6 @@ async def sync_all_user_accounts(
 # -------------------------------------------------------------------------
 
 
-@router.get("/oauth/google/connect")
-async def start_google_oauth_browser(
-    session: DbSession,
-    user_id: Annotated[str | None, Query(description="User ID to link account to")] = None,
-    account_label: Annotated[str, Query()] = "Personal Gmail",
-):
-    """Browser-accessible 1-click endpoint to initiate Google OAuth consent flow."""
-    from fastapi.responses import RedirectResponse
-    from sqlalchemy import select
-
-    target_user_id = user_id
-    if not target_user_id:
-        user = await session.scalar(select(User).where(User.email.ilike("%vishal%")))
-        if not user:
-            user = await session.scalar(select(User))
-        if user:
-            target_user_id = str(user.id)
-        else:
-            raise HTTPException(status_code=400, detail="No registered user found")
-
-    auth_url, _, _ = GoogleOAuthService.get_authorization_url(
-        user_id=target_user_id,
-        account_label=account_label,
-    )
-    return RedirectResponse(url=auth_url)
-
-
 @router.get("/oauth/google/authorize", response_model=GoogleOAuthAuthorizeResponse)
 async def get_google_oauth_authorize_url(
     current_user: CurrentUser,
@@ -256,26 +225,73 @@ async def get_google_oauth_authorize_url(
     )
 
 
-@router.get("/oauth/google/callback")
+def _oauth_result_page(ok: bool, message: str, status_code: int) -> HTMLResponse:
+    """Page the browser shows after Google sign-in, telling the user to return to the app."""
+    title = "Google account connected" if ok else "Couldn't connect Google"
+    next_step = (
+        "You can close this tab and go back to Raghvi."
+        if ok
+        else "Go back to Raghvi and try connecting again."
+    )
+    color = "#188038" if ok else "#d93025"
+    body = (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{escape(title)}</title></head>"
+        "<body style='font-family: Roboto, Helvetica, Arial, sans-serif; max-width: 480px; "
+        "margin: 48px auto; padding: 0 24px; color: #202124;'>"
+        f"<h1 style='font-size: 22px; color: {color};'>{escape(title)}</h1>"
+        f"<p style='font-size: 16px;'>{escape(message)}</p>"
+        f"<p style='font-size: 14px; color: #5f6368;'>{escape(next_step)}</p>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=body, status_code=status_code)
+
+
+@router.get("/oauth/google/callback", response_model=None)
 async def handle_google_oauth_callback(
-    code: Annotated[str, Query(description="Google authorization code")],
-    state: Annotated[str, Query(description="OAuth state token for verification")],
+    request: Request,
     session: DbSession,
+    code: Annotated[str | None, Query(description="Google authorization code")] = None,
+    state: Annotated[str | None, Query(description="OAuth state token for verification")] = None,
+    error: Annotated[str | None, Query(description="Set by Google if consent failed")] = None,
     redirect_uri: Annotated[str | None, Query()] = None,
-) -> dict:
-    """OAuth callback endpoint: exchanges Google code for tokens and registers connected account."""
+) -> dict | HTMLResponse:
+    """OAuth callback: exchanges Google's code for tokens and registers the connected account.
+
+    Google redirects the user's browser here, so browsers get a readable page; API
+    clients asking for JSON get JSON.
+    """
+    wants_html = "text/html" in request.headers.get("accept", "")
+
+    def fail(status_code: int, detail: str) -> HTMLResponse:
+        if wants_html:
+            return _oauth_result_page(False, detail, status_code)
+        raise HTTPException(status_code=status_code, detail=detail)
+
+    if error:
+        return fail(
+            status.HTTP_400_BAD_REQUEST, f"Google sign-in was cancelled or refused ({error})."
+        )
+    if not code or not state:
+        return fail(status.HTTP_400_BAD_REQUEST, "Google didn't send an authorization code.")
+
     try:
         user_id, account_label = GoogleOAuthService.verify_oauth_state(state)
         tokens = await GoogleOAuthService.exchange_auth_code(code=code, redirect_uri=redirect_uri)
         user_info = await GoogleOAuthService.get_google_userinfo(tokens["access_token"])
-        email = user_info.get("email")
+    except ValueError as e:
+        logger.error(f"Google OAuth callback error: {e}")
+        return fail(status.HTTP_400_BAD_REQUEST, str(e))
+    except Exception:
+        logger.exception("Google OAuth token exchange failed")
+        return fail(status.HTTP_502_BAD_GATEWAY, "Google sign-in failed. Please try again.")
 
-        if not email:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Unable to retrieve verified email from Google profile.",
-            )
+    email = user_info.get("email")
+    if not email:
+        return fail(status.HTTP_400_BAD_REQUEST, "Google didn't share a verified email address.")
 
+    try:
         account = await ConnectedAccountService.connect_google_oauth(
             user_id=user_id,
             email=email,
@@ -283,28 +299,23 @@ async def handle_google_oauth_callback(
             account_label=account_label,
             session=session,
         )
+    except Exception:
+        logger.exception("Saving the Google connected account failed")
+        return fail(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "Your Google account couldn't be saved. Please try again.",
+        )
 
-        return {
-            "status": "connected",
-            "provider": "gmail",
-            "account_id": str(account.id),
-            "email": email,
-            "account_label": account.account_label,
-            "message": f"Successfully connected {email} with 1-click Google OAuth!",
-        }
-
-    except ValueError as e:
-        logger.error(f"Google OAuth callback error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        ) from e
-    except Exception as e:
-        logger.error(f"Google OAuth connection failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to connect Google account: {str(e)}",
-        ) from e
+    if wants_html:
+        return _oauth_result_page(True, f"{email} is now connected to Raghvi.", 200)
+    return {
+        "status": "connected",
+        "provider": "gmail",
+        "account_id": str(account.id),
+        "email": email,
+        "account_label": account.account_label,
+        "message": f"Connected {email}.",
+    }
 
 
 @router.post("/oauth/google/exchange", response_model=ConnectedAccountResponse)
