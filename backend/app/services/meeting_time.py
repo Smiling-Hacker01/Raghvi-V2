@@ -30,6 +30,45 @@ def get_timezone(tz_name: str | None) -> ZoneInfo:
         raise MeetingTimeError(f"Unknown timezone '{tz_name}'") from e
 
 
+_DATE_PHRASES = (
+    # Longest phrases first, so "day after tomorrow" isn't read as "tomorrow".
+    "day after tomorrow",
+    "parso",
+    "tomorrow",
+    "kal",
+    "today",
+    "aaj",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
+def find_date_phrase(text: str) -> str | None:
+    """The first date the text mentions ("2026-12-20", "tomorrow", "friday"), or None."""
+    lower = text.lower()
+    iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", lower)
+    if iso:
+        return iso.group(1)
+    for phrase in _DATE_PHRASES:
+        if re.search(rf"\b{phrase}\b", lower):
+            return phrase
+    return None
+
+
+def find_time_phrase(text: str) -> str | None:
+    """The first clock time the text mentions ("4 pm", "4:30pm", "5 baje", "16:00")."""
+    lower = text.lower()
+    match = re.search(
+        r"\b(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.|baje))(?!\w)", lower
+    ) or re.search(r"\b((?:[01]?\d|2[0-3]):[0-5]\d)\b", lower)
+    return match.group(1) if match else None
+
+
 def resolve_meeting_date(date_text: str | None, today: date) -> date:
     text = (date_text or "").strip().lower()
     if not text:

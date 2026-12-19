@@ -435,6 +435,20 @@ async def _resolve_comm_context(
     if device_command:
         return device_command.prompt_context(), device_command.action_dict()
 
+    from app.services.calendar_commands import (
+        CALENDAR_LOOKUP_FAILED,
+        parse_calendar_command,
+        resolve_calendar_command,
+    )
+
+    calendar_command = parse_calendar_command(msg)
+    if calendar_command:
+        try:
+            return await resolve_calendar_command(calendar_command, user_id, session)
+        except Exception:
+            logger.exception("Calendar lookup failed in live voice")
+            return CALENDAR_LOOKUP_FAILED, None
+
     from app.services.whatsapp_commands import parse_whatsapp_command, resolve_whatsapp_command
 
     whatsapp_command = parse_whatsapp_command(msg)
@@ -499,6 +513,7 @@ async def _resolve_comm_context(
                 }
 
         elif itype == "schedule_meeting":
+            from app.services.calendar_service import user_timezone
             from app.services.meeting_time import MeetingTimeError
 
             try:
@@ -509,6 +524,7 @@ async def _resolve_comm_context(
                     start_time=comm_intent.get("time"),
                     attendees=comm_intent.get("attendees", []),
                     session=db_sess,
+                    timezone=user_timezone(current_user),
                 )
             except MeetingTimeError as e:
                 comm_context = CommunicationService.meeting_needs_details_context(str(e))

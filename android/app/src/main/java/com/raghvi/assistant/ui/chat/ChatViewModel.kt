@@ -48,7 +48,10 @@ class ChatViewModel : ViewModel() {
     private val _meetingStates = MutableStateFlow<Map<String, MeetingCardState>>(emptyMap())
     val meetingStates: StateFlow<Map<String, MeetingCardState>> = _meetingStates.asStateFlow()
 
-    /** Ask the backend to create the event and send invitations, then show what happened. */
+    /**
+     * Confirm a meeting or calendar-change card: the backend makes the change in Google
+     * Calendar, then the card shows what really happened.
+     */
     fun confirmMeeting(proposalId: String) {
         if (_meetingStates.value[proposalId] == MeetingCardState.Sending) return
         _meetingStates.update { it + (proposalId to MeetingCardState.Sending) }
@@ -61,15 +64,15 @@ class ChatViewModel : ViewModel() {
                 // The request may have reached the backend, so the outcome is unknown.
                 MeetingCardState.Finished(
                     succeeded = false,
-                    message = "We didn't hear back in time, so the invitations may or may not " +
-                        "have gone out. Check your Google Calendar before trying again.",
+                    message = "We didn't hear back in time, so it may or may not have gone " +
+                        "through. Check your Google Calendar before trying again.",
                     meetLink = null,
                     eventLink = null
                 )
             } catch (e: Exception) {
                 MeetingCardState.Finished(
                     succeeded = false,
-                    message = friendlyError(e, "We couldn't reach Raghvi to send the invitations."),
+                    message = friendlyError(e, "We couldn't reach Raghvi, so nothing was confirmed."),
                     meetLink = null,
                     eventLink = null
                 )
@@ -132,6 +135,7 @@ class ChatViewModel : ViewModel() {
     init {
         loadHistory()
         observeAudioPlayback()
+        viewModelScope.launch { TimezoneSync.syncDeviceTimezone() }
     }
 
     private fun observeAudioPlayback() {

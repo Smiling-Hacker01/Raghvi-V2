@@ -55,6 +55,7 @@ fun initialMeetingCardState(status: String?, parameters: JsonObject): MeetingCar
 
 /** State after the backend answered a confirmation. */
 fun meetingResultState(response: ActionProposalResponse): MeetingCardState.Finished {
+    if (CalendarChange.handles(response.action_type)) return CalendarChange.resultState(response)
     val succeeded = response.status == "executed"
     val fallback = if (succeeded) {
         "Scheduled."

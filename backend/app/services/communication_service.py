@@ -304,9 +304,6 @@ class CommunicationService:
         from datetime import UTC, datetime, timedelta
 
         from app.core.config import get_settings
-        from app.models.connected_account import ConnectedAccount
-        from app.services.connected_account_service import ConnectedAccountService
-        from app.services.google_oauth_service import GoogleOAuthService
 
         tz_name = timezone or get_settings().meeting_timezone
         if start_at:
@@ -334,40 +331,9 @@ class CommunicationService:
         }
 
         # Prefer an OAuth-connected Gmail account: it can create the calendar event.
-        email_accounts = (
-            await session.scalars(
-                select(ConnectedAccount).where(
-                    and_(
-                        ConnectedAccount.user_id == str(user_id),
-                        ConnectedAccount.provider == "gmail",
-                        ConnectedAccount.is_active.is_(True),
-                    )
-                )
-            )
-        ).all()
+        from app.services.calendar_service import google_access
 
-        account = None
-        creds: dict[str, Any] = {}
-        for acc in email_accounts:
-            c = ConnectedAccountService.decrypt_credentials(
-                str(user_id), acc.encrypted_credentials or ""
-            )
-            if c.get("refresh_token") or c.get("auth_type") == "oauth2":
-                account, creds = acc, c
-                break
-
-        access_token = creds.get("access_token")
-        if account and creds.get("refresh_token"):
-            try:
-                access_token = await GoogleOAuthService.refresh_access_token(creds["refresh_token"])
-                creds["access_token"] = access_token
-                account.encrypted_credentials = ConnectedAccountService.encrypt_credentials(
-                    str(user_id), creds
-                )
-                await session.commit()
-            except Exception as err:
-                logger.warning(f"Could not refresh Google OAuth token for invites: {err}")
-
+        account, access_token = await google_access(str(user_id), session)
         sender_email = account.identifier if account else None
 
         if not access_token:
@@ -716,36 +682,10 @@ class CommunicationService:
             # Missing date or time stays None: the caller asks the user, never guesses.
             attendees = re.findall(r"[\w\.-]+@[\w\.-]+\.\w+", text)
 
-            time_match = re.search(
-                r"\b(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.|baje))(?!\w)", lower
-            ) or re.search(r"\b((?:[01]?\d|2[0-3]):[0-5]\d)\b", lower)
-            time_val = time_match.group(1) if time_match else None
+            from app.services.meeting_time import find_date_phrase, find_time_phrase
 
-            date_val = None
-            iso_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", lower)
-            if iso_match:
-                date_val = iso_match.group(1)
-            else:
-                # Longest phrases first, so "day after tomorrow" isn't read as "tomorrow".
-                days = (
-                    "day after tomorrow",
-                    "parso",
-                    "tomorrow",
-                    "kal",
-                    "today",
-                    "aaj",
-                    "monday",
-                    "tuesday",
-                    "wednesday",
-                    "thursday",
-                    "friday",
-                    "saturday",
-                    "sunday",
-                )
-                for d in days:
-                    if re.search(rf"\b{d}\b", lower):
-                        date_val = d
-                        break
+            time_val = find_time_phrase(text)
+            date_val = find_date_phrase(text)
 
             title = "Meeting"
             topic = re.search(

@@ -90,6 +90,8 @@ class UpdateProfileRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, min_length=3, max_length=255)
+    # The phone's IANA timezone (e.g. "Asia/Kolkata"); meetings are read and booked in it.
+    timezone: str | None = Field(default=None, max_length=64)
 
     @field_validator("email")
     @classmethod
@@ -99,6 +101,19 @@ class UpdateProfileRequest(BaseModel):
         if "@" not in value:
             raise ValueError("email must be valid")
         return value.strip().lower()
+
+    @field_validator("timezone")
+    @classmethod
+    def known_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value.strip())
+        except (ZoneInfoNotFoundError, ValueError) as err:
+            raise ValueError("timezone must be an IANA name such as Asia/Kolkata") from err
+        return value.strip()
 
 
 class ChangePasswordRequest(BaseModel):
@@ -249,6 +264,12 @@ async def update_me(
         current_user.phone = request.phone.strip() or None
     if request.email is not None and request.email != current_user.email:
         current_user.email = request.email
+    if request.timezone is not None:
+        # Reassign so the JSON column is seen as changed.
+        current_user.preferences = {
+            **(current_user.preferences or {}),
+            "timezone": request.timezone,
+        }
     try:
         await session.flush()
     except IntegrityError as exc:
