@@ -388,12 +388,9 @@ async def resolve_calendar_command(
     tz_name = await cal.timezone_for(str(user_id), session)
     _account, token = await cal.google_access(str(user_id), session)
     if not token:
-        return (
-            "[CALENDAR: NOT CONNECTED] No Google account with calendar access is connected. "
-            "Tell the user to connect their Google account in Settings. Do not describe any "
-            "events.",
-            None,
-        )
+        from app.services.account_status import calendar_not_connected_context
+
+        return calendar_not_connected_context(), None
     try:
         if command.kind == "view":
             outcome = await _view(command, token, tz_name)

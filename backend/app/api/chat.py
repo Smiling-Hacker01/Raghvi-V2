@@ -500,13 +500,22 @@ async def _resolve_comm_context(
     if not comm_intent:
         return None, None
 
+    from app.services.account_status import (
+        COMMUNICATION_LOOKUP_FAILED,
+        EMAIL_NOT_CONNECTED,
+        has_email_account,
+    )
+
     comm_context: str | None = None
     action_proposal_dict: dict | None = None
     db_sess = session
     u_id = user_id
     try:
         itype = comm_intent.get("type")
-        if itype == "check_email":
+        if itype in ("check_email", "reply_email") and not await has_email_account(u_id, db_sess):
+            # Without a connected account, "no emails" would be a guess, not a fact.
+            comm_context = EMAIL_NOT_CONNECTED
+        elif itype == "check_email":
             acc_label = comm_intent.get("account_label")
             emails = await CommunicationService.get_emails(
                 user_id=u_id,
@@ -551,8 +560,10 @@ async def _resolve_comm_context(
             comm_context, action_proposal_dict = await CommunicationService.propose_meeting(
                 comm_intent, u_id, db_sess, user_timezone(current_user)
             )
-    except Exception as e:
-        logger.warning(f"Error checking communication context in live voice: {e}")
+    except Exception:
+        logger.exception("Error checking communication context in live voice")
+        # Tell the reply it failed, so it can't fill the gap with a guess.
+        return COMMUNICATION_LOOKUP_FAILED, None
 
     return comm_context, action_proposal_dict
 

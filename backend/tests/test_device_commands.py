@@ -349,7 +349,10 @@ async def test_chat_send_returns_meeting_card_for_confirmation(
 ):
     """/chat/send carries the meeting proposal too, so the confirm card shows in text chat."""
     ai = _mock_ai()
-    with patch("app.services.chat.get_ai_client", return_value=ai):
+    with (
+        patch("app.services.chat.get_ai_client", return_value=ai),
+        patch("app.services.account_status.has_google_calendar", AsyncMock(return_value=True)),
+    ):
         resp = await client.post(
             "/chat/send",
             headers=auth_headers,

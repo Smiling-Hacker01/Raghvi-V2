@@ -239,9 +239,20 @@ class ChatService:
                 )
 
         if comm_intent:
+            from app.services.account_status import (
+                COMMUNICATION_LOOKUP_FAILED,
+                EMAIL_NOT_CONNECTED,
+                has_email_account,
+            )
+
             try:
                 intent_type = comm_intent.get("type")
-                if intent_type == "check_email":
+                if intent_type in ("check_email", "reply_email") and not await has_email_account(
+                    str(user_id), session
+                ):
+                    # Without a connected account, "no emails" would be a guess, not a fact.
+                    comm_context_str = EMAIL_NOT_CONNECTED
+                elif intent_type == "check_email":
                     acc_label = comm_intent.get("account_label")
                     emails = await CommunicationService.get_emails(
                         user_id=str(user_id),
@@ -311,8 +322,11 @@ class ChatService:
                         session,
                         await timezone_for(str(user_id), session),
                     )
-            except Exception as e:
-                logger.warning(f"Communication processing error: {e}")
+            except Exception:
+                logger.exception(f"Communication processing error for user {user_id}")
+                # Tell the reply it failed, so it can't fill the gap with a guess.
+                comm_context_str = COMMUNICATION_LOOKUP_FAILED
+                action_proposal = None
 
         # OPTIMIZATION 2: Build system prompt (with memories, tasks, research & comms)
         system_prompt = await build_system_prompt(
