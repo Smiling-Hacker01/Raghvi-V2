@@ -44,10 +44,10 @@ by hand.
      (`https://<service>.onrender.com/connected-accounts/oauth/google/callback`) — for Gmail and
      Calendar.
    - Payment, AWS and voice-provider keys — only for the features you use.
-   - Not in `render.yaml`, add them by hand when needed: `GEMINI_MODEL` (production uses
-     `gemini-flash-latest`), `REQUEST_UNDERSTANDING_MODEL` (defaults to
-     `gemini-flash-lite-latest`), `BREVO_API_KEY` + `EMAIL_FROM` (password-reset emails; Render
-     free blocks SMTP), `MEETING_TIMEZONE` (defaults to `Asia/Kolkata`).
+   - `GEMINI_MODEL` — the reply model (production uses `gemini-flash-latest`).
+   - `BREVO_API_KEY` + `EMAIL_FROM` — password-reset emails (Render free blocks SMTP).
+   - `REQUEST_UNDERSTANDING_MODEL` (`gemini-flash-lite-latest`) and `MEETING_TIMEZONE`
+     (`Asia/Kolkata`) are set by `render.yaml` itself.
    Every variable is explained in `backend/.env.example`.
 3. **FCM (push):** add the service-account JSON as a **Secret File** (Environment →
    Secret Files), then set `FCM_CREDENTIALS_PATH` to that file's mount path and
