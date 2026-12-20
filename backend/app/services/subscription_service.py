@@ -102,6 +102,12 @@ class SubscriptionService:
         return SubscriptionService._in_trial(user)
 
     @staticmethod
+    async def has_premium_access_by_id(user_id: str, session: AsyncSession) -> bool:
+        """has_premium_access for callers that hold only the user id."""
+        user = await session.get(User, str(user_id))
+        return user is not None and await SubscriptionService.has_premium_access(user, session)
+
+    @staticmethod
     async def create_subscription(
         user_id: str,
         plan_id: str,

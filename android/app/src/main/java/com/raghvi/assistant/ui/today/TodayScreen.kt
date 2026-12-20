@@ -60,6 +60,7 @@ fun TodayScreen(
     onOpenTasks: () -> Unit,
     onOpenMeetings: () -> Unit,
     onOpenConnectedAccounts: () -> Unit,
+    onOpenPremium: () -> Unit,
     viewModel: TodayViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -114,6 +115,7 @@ fun TodayScreen(
                     CalendarCard(
                         section = state.calendar,
                         onConnect = onOpenConnectedAccounts,
+                        onPremium = onOpenPremium,
                         onRetry = viewModel::refresh
                     )
                 }
@@ -153,12 +155,20 @@ private fun CardTitle(text: String) {
 }
 
 @Composable
-private fun CalendarCard(section: CalendarSection, onConnect: () -> Unit, onRetry: () -> Unit) {
+private fun CalendarCard(
+    section: CalendarSection,
+    onConnect: () -> Unit,
+    onPremium: () -> Unit,
+    onRetry: () -> Unit
+) {
     val context = LocalContext.current
     RaghviCard {
         CardTitle("Calendar")
         when (section) {
             CalendarSection.Loading -> LoadingLine("Checking your calendar…")
+            is CalendarSection.PremiumRequired -> Explained(section.detail) {
+                Button(onClick = onPremium) { Text("See Premium") }
+            }
             is CalendarSection.NotConnected -> Explained(section.detail) {
                 Button(onClick = onConnect) { Text("Connect Google") }
             }

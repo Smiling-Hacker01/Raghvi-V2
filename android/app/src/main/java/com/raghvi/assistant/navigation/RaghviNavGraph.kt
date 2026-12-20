@@ -165,7 +165,8 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
                 onNavigateToTab = ::navigateToTab,
                 onOpenTasks = { navController.navigate(RaghviDestinations.TASKS) },
                 onOpenMeetings = { navController.navigate(RaghviDestinations.MEETINGS) },
-                onOpenConnectedAccounts = { navController.navigate(RaghviDestinations.INTEGRATIONS) }
+                onOpenConnectedAccounts = { navController.navigate(RaghviDestinations.INTEGRATIONS) },
+                onOpenPremium = { navController.navigate(RaghviDestinations.PAYWALL) }
             )
         }
 

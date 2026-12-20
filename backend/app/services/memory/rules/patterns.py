@@ -163,6 +163,26 @@ class KeywordRule(SensitivityRule):
             (r"\btoken\s*[:=]", RuleSeverity.CRITICAL),
             (r"\bprivate\s*key\s*[:=]", RuleSeverity.CRITICAL),
             (r"\bsecret\s*[:=]", RuleSeverity.CRITICAL),
+            # Said the way people talk: "my password is hunter2", "wifi password hai abc123",
+            # "UPI PIN is 4321", "OTP was 829301", "API key is sk-...".
+            (
+                r"\b(?:password|passcode|passwd|pwd)\b\s*(?:is|was|hai|h|=|:)\s*\S",
+                RuleSeverity.CRITICAL,
+            ),
+            (
+                r"\b(?:atm\s+|upi\s+|card\s+|bank\s+)?(?:pin|otp|cvv|cvc|mpin)\b(?!\s*code)"
+                r"(?:\s+number)?\s*(?:is|was|hai|=|:)?\s*\d{3,8}\b",
+                RuleSeverity.CRITICAL,
+            ),
+            (
+                r"\b(?:password|pin|otp)\s+\S*[\d@#$%!_*]\S*\s+(?:hai|he|h)\b",
+                RuleSeverity.CRITICAL,
+            ),
+            (
+                r"\b(?:api[\s_-]?key|secret\s+key|access\s+token|private\s+key|recovery\s+code)"
+                r"\s*(?:is|was|=|:)\s*\S",
+                RuleSeverity.CRITICAL,
+            ),
         ]
         # Compile patterns once
         self.patterns = [
@@ -208,15 +228,33 @@ def get_standard_rules() -> list[SensitivityRule]:
         ),
         CreditCardRule(),
         KeywordRule(),
+        # Aadhaar: 12 digits, first digit 2-9, often grouped 4-4-4.
+        PatternRule(
+            name="aadhaar",
+            pattern=r"\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b",
+            severity=RuleSeverity.CRITICAL,
+        ),
+        # PAN: five letters, four digits, one letter.
+        PatternRule(
+            name="pan",
+            pattern=r"\b[A-Z]{5}\d{4}[A-Z]\b",
+            severity=RuleSeverity.CRITICAL,
+            flags=re.UNICODE,  # case matters: PAN is upper case
+        ),
         # MEDIUM severity (50 points)
         PatternRule(
             name="email",
             pattern=r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",
             severity=RuleSeverity.MEDIUM,
         ),
+        # One rule for both formats, so a single number is never counted twice:
+        # US style, or Indian mobile (optional +91 or 0, ten digits starting 6-9).
         PatternRule(
             name="phone",
-            pattern=r"\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b",
+            pattern=(
+                r"\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b"
+                r"|(?<!\d)(?:\+?91[-\s]?|0)?[6-9]\d{4}[-\s]?\d{5}(?!\d)"
+            ),
             severity=RuleSeverity.MEDIUM,
         ),
         PatternRule(

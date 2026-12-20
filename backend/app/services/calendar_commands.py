@@ -41,6 +41,12 @@ CALENDAR_LOOKUP_FAILED = (
     "Nothing in the calendar has changed. Do not guess what is on it."
 )
 
+CALENDAR_PREMIUM_REQUIRED = (
+    "[CALENDAR: PREMIUM REQUIRED] Calendar access is part of the premium plan and the user's "
+    "free trial has ended. Tell them they can upgrade under Settings, Premium. Do not describe "
+    "any events and do not claim anything changed."
+)
+
 _EVENT = (
     r"(?:meetings?|meet|calls?|events?|appointments?|sync|standup|stand-up|interviews?|"
     r"catch\s*up|मीटिंग)"
@@ -358,6 +364,10 @@ async def resolve_calendar_command(
 ) -> tuple[str, dict | None]:
     """Look the command up in Google Calendar. Returns (prompt context, action proposal)."""
     from app.services import calendar_service as cal
+    from app.services.subscription_service import SubscriptionService
+
+    if not await SubscriptionService.has_premium_access_by_id(str(user_id), session):
+        return CALENDAR_PREMIUM_REQUIRED, None
 
     tz_name = await cal.timezone_for(str(user_id), session)
     _account, token = await cal.google_access(str(user_id), session)

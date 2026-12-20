@@ -50,6 +50,7 @@ class TodayStateTest {
         fun of(status: String, detail: String? = null) =
             calendarSection(CalendarEventsResponse(status = status, timezone = "UTC", detail = detail))
 
+        assertTrue(of("premium_required") is CalendarSection.PremiumRequired)
         assertTrue(of("not_connected") is CalendarSection.NotConnected)
         assertTrue(of("needs_reauth") is CalendarSection.NeedsReauth)
         assertEquals(

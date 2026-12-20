@@ -10,6 +10,7 @@ import pytest
 from httpx import AsyncClient
 
 import app.services.ai.providers.gemini as gemini_module
+import app.services.voice.voice_adapter_builder as voice_builder
 from app.services.device_commands import (
     MAX_TIMER_SECONDS,
     parse_device_command,
@@ -318,10 +319,18 @@ class _StubGemini:
 
 
 @pytest.mark.asyncio
+class _SilentVoice:
+    """Voice adapter stub: the timer test is about the action, not the audio."""
+
+    async def synthesize_speech(self, request):
+        return MagicMock(audio_data=b"", audio_format="wav")
+
+
 async def test_live_voice_returns_timer_action(
     client: AsyncClient, auth_headers: dict, monkeypatch
 ):
     monkeypatch.setattr(gemini_module, "GeminiAdapter", _StubGemini)
+    monkeypatch.setattr(voice_builder, "build_tiered_voice_adapter", lambda *a, **k: _SilentVoice())
     resp = await client.post(
         "/chat/live-gemini-voice",
         json={"message": "10 minute ka timer laga do"},

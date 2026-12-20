@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.memory import Memory
 from app.services.ai.client import get_ai_client
-from app.services.memory.service import MemoryService
+from app.services.memory.service import MemoryEncryptionError, MemoryService
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +207,8 @@ class MemoryExtractor:
                 )
             except ValueError as exc:
                 logger.warning(f"Could not save auto-extracted memory '{fact}': {exc}")
+            except MemoryEncryptionError:
+                logger.error(f"Skipped an auto-extracted memory for user {user_id}: not encrypted")
 
         return created_memories
 

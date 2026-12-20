@@ -235,7 +235,13 @@ class ActionService:
         shows the change; otherwise "failed", with the reason in params["error"]."""
         from app.services import calendar_service as cal
         from app.services.meeting_time import format_meeting_start, get_timezone
+        from app.services.subscription_service import SubscriptionService
 
+        # Checked again at confirm time: the trial may have ended since the proposal was made.
+        if not await SubscriptionService.has_premium_access_by_id(user_id, session):
+            params["error"] = "Calendar changes need a premium plan. Your free trial has ended."
+            params["requires_premium"] = True
+            return "failed"
         _account, token = await cal.google_access(user_id, session)
         if not token:
             params["error"] = "No Google account with calendar access is connected"

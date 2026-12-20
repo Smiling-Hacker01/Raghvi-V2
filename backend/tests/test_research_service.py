@@ -14,6 +14,9 @@ from app.services.research.security import (
 )
 from app.services.research.service import ResearchService
 
+# A public address for DNS lookups, so these tests never touch the real network.
+_PUBLIC_DNS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
 # ==============================================================================
 # Security & SSRF Protection Tests
 # ==============================================================================
@@ -21,8 +24,9 @@ from app.services.research.service import ResearchService
 
 def test_validate_url_allowed_schemes():
     """Verify only HTTP and HTTPS schemes are accepted."""
-    assert validate_url("https://en.wikipedia.org/wiki/Python") is True
-    assert validate_url("http://example.com") is True
+    with patch("socket.getaddrinfo", return_value=_PUBLIC_DNS):
+        assert validate_url("https://en.wikipedia.org/wiki/Python") is True
+        assert validate_url("http://example.com") is True
 
     with pytest.raises(SecurityException, match="Unsupported URL scheme"):
         validate_url("file:///etc/passwd")
@@ -189,7 +193,8 @@ async def test_execute_research_filters_ssrf_results():
     mock_provider = MockSearchProvider(canned_results=mixed_results)
     service = ResearchService(provider=mock_provider)
 
-    resp = await service.execute_research(ResearchRequest(query="test internal filter"))
+    with patch("socket.getaddrinfo", return_value=_PUBLIC_DNS):
+        resp = await service.execute_research(ResearchRequest(query="test internal filter"))
     assert len(resp.citations) == 1
     assert resp.citations[0].title == "Valid Source"
     assert "127.0.0.1" not in resp.synthesized_context

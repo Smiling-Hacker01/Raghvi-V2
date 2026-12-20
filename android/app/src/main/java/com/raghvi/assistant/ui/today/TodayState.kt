@@ -15,6 +15,7 @@ import java.util.Locale
 sealed interface CalendarSection {
     data object Loading : CalendarSection
     data class Events(val events: List<TodayEvent>) : CalendarSection
+    data class PremiumRequired(val detail: String) : CalendarSection
     data class NotConnected(val detail: String) : CalendarSection
     data class NeedsReauth(val detail: String) : CalendarSection
     data class Unavailable(val detail: String) : CalendarSection
@@ -38,6 +39,9 @@ fun calendarSection(response: CalendarEventsResponse): CalendarSection {
             val zone = zoneOrDefault(response.timezone)
             CalendarSection.Events(response.events.map { it.toTodayEvent(zone) })
         }
+        "premium_required" -> CalendarSection.PremiumRequired(
+            response.detail ?: "Your calendar is part of Premium."
+        )
         "not_connected" -> CalendarSection.NotConnected(
             response.detail ?: "Connect your Google account to see your calendar."
         )

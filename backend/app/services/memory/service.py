@@ -17,6 +17,10 @@ def get_utc_now():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+class MemoryEncryptionError(RuntimeError):
+    """A critical memory could not be encrypted, so it was not saved."""
+
+
 class MemoryService:
     """Service for memory operations with automatic approval logic.
 
@@ -80,14 +84,16 @@ class MemoryService:
         stored_content = content
         is_encrypted = False
 
+        # Critical content is never stored as plaintext: if it cannot be encrypted, it is
+        # not saved at all and the caller reports that.
         if detection.severity_level == "critical":
             try:
                 stored_content = EncryptionService.encrypt_for_user(content, user_id)
-                is_encrypted = True
-                logger.info(f"Memory for user {user_id}: critical data encrypted")
             except Exception as e:
-                logger.error(f"Encryption failed, storing unencrypted: {e}")
-                is_encrypted = False
+                logger.error(f"Encrypting a critical memory failed for user {user_id}: {e}")
+                raise MemoryEncryptionError("This memory could not be stored securely.") from e
+            is_encrypted = True
+            logger.info(f"Memory for user {user_id}: critical data encrypted")
 
         # Create memory object
         # approved_at is set immediately for public (non-sensitive) content

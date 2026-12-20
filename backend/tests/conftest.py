@@ -1,15 +1,46 @@
 """Pytest configuration and shared fixtures."""
 
 import asyncio
+import os
+import socket
 from collections.abc import AsyncGenerator
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db.base import Base
-from app.models.subscription import SubscriptionPlan
-from app.models.user import User
+# Tests never use a developer's real keys or outside endpoints from .env: blank them before
+# the app reads its settings (environment variables override .env), so every run behaves
+# like CI and no test can call a live AI, voice, email or payment service. The opt-in
+# real-LLM integration tests (RUN_LLM_INTEGRATION_TESTS=1) keep them.
+_LIVE_SERVICES = bool(os.getenv("RUN_LLM_INTEGRATION_TESTS"))
+for _name in (
+    ()
+    if _LIVE_SERVICES
+    else (
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "OPEN_ROUTER_API_KEY",
+        "HUGGING_FACE_API_KEY",
+        "GITHUB_TOKEN",
+        "ELEVENLABS_API_KEY",
+        "CARTESIA_API_KEY",
+        "DEEPGRAM_API_KEY",
+        "NVIDIA_API_KEY",
+        "INDICF5_ENDPOINT_URL",
+        "COQUI_ENDPOINT_URL",
+        "BREVO_API_KEY",
+        "EMAIL_PASSWORD",
+        "STRIPE_API_KEY",
+        "SENTRY_DSN",
+    )
+):
+    os.environ[_name] = ""
+
+from app.db.base import Base  # noqa: E402  (after the environment is cleaned)
+from app.models.subscription import SubscriptionPlan  # noqa: E402
+from app.models.user import User  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -18,6 +49,32 @@ def event_loop():
     loop = asyncio.get_event_loop_policy().new_event_loop()
     yield loop
     loop.close()
+
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_outside_network():
+    """Fail any test that looks up an outside host, instead of letting it call a live service.
+
+    Stub the client or patch socket.getaddrinfo in the test. Off for the opt-in real-LLM
+    integration tests.
+    """
+    if _LIVE_SERVICES:
+        yield
+        return
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is not None and name not in _LOCAL_HOSTS:
+            raise OSError(f"Tests may not reach outside hosts (tried {name!r}); stub the call.")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    socket.getaddrinfo = guarded
+    yield
+    socket.getaddrinfo = real_getaddrinfo
 
 
 @pytest.fixture(autouse=True, scope="session")
