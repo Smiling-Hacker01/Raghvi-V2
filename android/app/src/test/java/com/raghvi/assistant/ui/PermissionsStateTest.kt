@@ -17,14 +17,16 @@ class PermissionsStateTest {
         listener: Boolean = false,
         runtime: Boolean = true,
         micDenied: Boolean = false,
-        notificationsDenied: Boolean = false
-    ) = DevicePermissions(mic, notifications, listener, runtime, micDenied, notificationsDenied)
+        notificationsDenied: Boolean = false,
+        contacts: Boolean = false,
+        contactsDenied: Boolean = false
+    ) = DevicePermissions(mic, notifications, listener, runtime, micDenied, notificationsDenied, contacts, contactsDenied)
 
     private fun row(d: DevicePermissions, kind: PermissionKind) = permissionRows(d).single { it.kind == kind }
 
     @Test
     fun `granted permissions offer no action`() {
-        val rows = permissionRows(device(mic = true, notifications = true, listener = true))
+        val rows = permissionRows(device(mic = true, notifications = true, listener = true, contacts = true))
         rows.forEach {
             assertEquals(Grant.GRANTED, it.grant)
             assertNull(it.action)
@@ -63,7 +65,17 @@ class PermissionsStateTest {
 
     @Test
     fun `summary counts what is allowed`() {
-        assertEquals("1 of 3 allowed", permissionsSummary(permissionRows(device(mic = true))))
-        assertEquals("0 of 3 allowed", permissionsSummary(permissionRows(device())))
+        assertEquals("1 of 4 allowed", permissionsSummary(permissionRows(device(mic = true))))
+        assertEquals("0 of 4 allowed", permissionsSummary(permissionRows(device())))
+    }
+
+    @Test
+    fun `contacts are asked for, then sent to settings once refused`() {
+        assertEquals(PermissionAction.ASK, row(device(), PermissionKind.CONTACTS).action)
+        assertEquals(
+            PermissionAction.OPEN_APP_SETTINGS,
+            row(device(contactsDenied = true), PermissionKind.CONTACTS).action
+        )
+        assertNull(row(device(contacts = true), PermissionKind.CONTACTS).action)
     }
 }

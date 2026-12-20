@@ -297,4 +297,16 @@ async def command_text_for(message: str, user_id: str, session: AsyncSession) ->
             .limit(_MAX_ANSWERS + 1)
         )
     ).all()
-    return pending_request_text([r[0] for r in rows], message) or message
+    earlier = [r[0] for r in rows]
+    if earlier and earlier[0] == message:
+        earlier = earlier[1:]  # the message itself, if it was already saved
+    pending = pending_request_text(earlier, message)
+    if pending:
+        return pending
+    from app.services.email_lookup import email_question_before, is_short_follow_up
+
+    # "Kis company se aayi?" right after "koi nayi mail hai?": look at the inbox again,
+    # so the answer comes from the real mail, not from memory or a guess.
+    if is_short_follow_up(message):
+        return email_question_before(earlier) or message
+    return message

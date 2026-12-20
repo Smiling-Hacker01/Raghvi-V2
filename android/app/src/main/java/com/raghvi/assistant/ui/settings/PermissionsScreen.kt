@@ -54,7 +54,8 @@ import com.raghvi.assistant.ui.theme.Spacing
 fun readDevicePermissions(
     context: Context,
     microphoneDenied: Boolean = false,
-    notificationsDenied: Boolean = false
+    notificationsDenied: Boolean = false,
+    contactsDenied: Boolean = false
 ) = DevicePermissions(
     microphone = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED,
@@ -63,7 +64,10 @@ fun readDevicePermissions(
         .contains(context.packageName),
     notificationsAreRuntime = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
     microphoneDenied = microphoneDenied,
-    notificationsDenied = notificationsDenied
+    notificationsDenied = notificationsDenied,
+    contacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED,
+    contactsDenied = contactsDenied
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +76,7 @@ fun PermissionsScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
     var micDenied by rememberSaveable { mutableStateOf(false) }
     var notificationsDenied by rememberSaveable { mutableStateOf(false) }
+    var contactsDenied by rememberSaveable { mutableStateOf(false) }
     // Bumped on every resume, so coming back from system settings re-reads the real state.
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -88,8 +93,13 @@ fun PermissionsScreen(onNavigateBack: () -> Unit) {
         resumes++
     }
 
-    val rows = remember(resumes, micDenied, notificationsDenied) {
-        permissionRows(readDevicePermissions(context, micDenied, notificationsDenied))
+    val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        contactsDenied = !granted
+        resumes++
+    }
+
+    val rows = remember(resumes, micDenied, notificationsDenied, contactsDenied) {
+        permissionRows(readDevicePermissions(context, micDenied, notificationsDenied, contactsDenied))
     }
 
     fun act(row: PermissionRow) {
@@ -100,6 +110,7 @@ fun PermissionsScreen(onNavigateBack: () -> Unit) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 PermissionKind.WHATSAPP_ACCESS -> Unit
+                PermissionKind.CONTACTS -> contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
             }
             PermissionAction.OPEN_APP_SETTINGS -> openSettings(
                 context,

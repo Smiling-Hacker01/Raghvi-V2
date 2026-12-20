@@ -243,7 +243,9 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(Spacing.md, Alignment.Bottom)
                     ) {
                         if (uiState.isSending) {
-                            item(key = "typing") { TypingIndicator() }
+                            item(key = "typing") {
+                                TypingIndicator(status = uiState.sendingStatus)
+                            }
                         }
                         items(uiState.messages.asReversed(), key = { it.id }) { message ->
                             MessageBubble(
@@ -253,6 +255,13 @@ fun ChatScreen(
                                 onRetryClock = { chatViewModel.retryClockAction(message.id, context) },
                                 whatsAppResult = whatsAppResults[message.id],
                                 onSendWhatsApp = { chatViewModel.sendWhatsApp(message.id, context) },
+                                onChooseWhatsAppContact = { contact ->
+                                    if (contact == null) {
+                                        chatViewModel.sendWhatsApp(message.id, context, pickInWhatsApp = true)
+                                    } else {
+                                        chatViewModel.sendWhatsApp(message.id, context, chosen = contact)
+                                    }
+                                },
                                 onToggleAudio = {
                                     val chunks = message.audio_chunks
                                     if (!chunks.isNullOrEmpty()) {
@@ -535,6 +544,7 @@ fun MessageBubble(
     onRetryClock: () -> Unit = {},
     whatsAppResult: com.raghvi.assistant.actions.WhatsAppActions.Result? = null,
     onSendWhatsApp: () -> Unit = {},
+    onChooseWhatsAppContact: (com.raghvi.assistant.actions.ContactLookup.PhoneContact?) -> Unit = {},
     onToggleAudio: () -> Unit = {},
     meetingState: MeetingCardState? = null,
     onConfirmMeeting: (String) -> Unit = {}
@@ -575,7 +585,7 @@ fun MessageBubble(
                 if (ClockActions.handles(message.action_proposal.action_type)) {
                     ClockActionStatus(result = clockResult, onRetry = onRetryClock)
                 } else if (message.action_proposal.action_type == "send_whatsapp_message") {
-                    WhatsAppDraftCard(message.action_proposal, whatsAppResult, onSendWhatsApp)
+                    WhatsAppDraftCard(message.action_proposal, whatsAppResult, onSendWhatsApp, onChooseWhatsAppContact)
                 } else {
                     ActionProposalCard(
                         action = message.action_proposal,

@@ -419,6 +419,9 @@ class LiveGeminiVoiceRequest(BaseModel):
 
 # Same history window as POST /chat/send, so voice and text Raghvi remember the same things.
 LIVE_HISTORY_LIMIT = 15
+# Room for the Devanagari voice text and the chat text: Hindi takes many tokens, and a
+# reply cut at the limit is shown and spoken half-finished.
+LIVE_MAX_TOKENS = 2000
 LIVE_REPLY_FAILED = "I couldn't think of a reply just now. Please try again in a moment."
 
 
@@ -431,7 +434,10 @@ async def _live_reply(messages: list[dict[str, str]], system_prompt: str) -> str
 
     try:
         reply, _ = await GeminiAdapter().send_message(
-            messages=messages, system_prompt=system_prompt, max_tokens=800, temperature=0.7
+            messages=messages,
+            system_prompt=system_prompt,
+            max_tokens=LIVE_MAX_TOKENS,
+            temperature=0.7,
         )
         if reply and reply.strip():
             return reply
@@ -439,10 +445,35 @@ async def _live_reply(messages: list[dict[str, str]], system_prompt: str) -> str
     except Exception as e:
         logger.warning(f"Live Gemini call failed, failing over: {e}")
     reply, _tokens, provider = await get_ai_client().send_message(
-        messages=messages, system_prompt=system_prompt, max_tokens=800, temperature=0.7
+        messages=messages, system_prompt=system_prompt, max_tokens=LIVE_MAX_TOKENS, temperature=0.7
     )
     logger.info(f"Live reply served by fallback provider {provider}")
     return reply
+
+
+async def _lookup_status(msg: str, user_id: str, session: AsyncSession) -> str | None:
+    """What Raghvi is about to look at ("Checking your mail"), or None
+    when nothing slow is looked up. Parsers only, in the same order as
+    _resolve_comm_context; no network calls."""
+    from app.services.calendar_commands import parse_calendar_command
+    from app.services.command_text import command_text_for
+    from app.services.communication_service import CommunicationService
+    from app.services.device_commands import parse_device_command
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    text = await command_text_for(msg, user_id, session)
+    if parse_device_command(text):
+        return None
+    if parse_calendar_command(text):
+        return "Checking your calendar"
+    if parse_whatsapp_command(text):
+        return None
+    intent = CommunicationService.parse_communication_intent(text)
+    if intent and intent.get("type") in ("check_email", "reply_email"):
+        return "Checking your mail"
+    if intent and intent.get("type") == "schedule_meeting":
+        return "Checking your calendar"
+    return None
 
 
 async def _resolve_comm_context(
@@ -516,20 +547,12 @@ async def _resolve_comm_context(
             # Without a connected account, "no emails" would be a guess, not a fact.
             comm_context = EMAIL_NOT_CONNECTED
         elif itype == "check_email":
-            acc_label = comm_intent.get("account_label")
-            emails = await CommunicationService.get_emails(
-                user_id=u_id,
-                sender_query=comm_intent.get("sender"),
-                account_label_query=acc_label,
-                unread_only=comm_intent.get("unread_only", False),
-                limit=4,
-                session=db_sess,
+            from app.services.calendar_service import user_timezone
+            from app.services.email_lookup import check_email_context
+
+            comm_context = await check_email_context(
+                comm_intent, u_id, db_sess, user_timezone(current_user)
             )
-            if emails:
-                summary_items = [f"From: {e.sender_name}, Subject: '{e.subject}'" for e in emails]
-                comm_context = f"User has {len(emails)} emails:\n" + "\n".join(summary_items)
-            else:
-                comm_context = "No new or unread emails found."
 
         elif itype == "reply_email":
             emails = await CommunicationService.get_emails(user_id=u_id, limit=1, session=db_sess)
@@ -840,6 +863,7 @@ async def live_gemini_voice_stream(
 
     Events (``event:`` / JSON ``data:``):
       - ``meta``  {"user_message"}
+      - ``status`` {"text"} — "Checking your mail" while she looks something up
       - ``audio`` {"seq", "text", "audio_base64"|null, "provider"} — one for the whole reply
       - ``done``  {"assistant_message", "hindi_text", "action_proposal", "provider"}
       - ``error`` {"detail"}
@@ -868,24 +892,35 @@ async def live_gemini_voice_stream(
     user_id = str(current_user.id)
     is_translate = request.mode == "translate"
 
-    # Resolve context + prompt up front so any failure is a normal HTTP error
-    # (not a half-open event stream).
-    memory_result = None
-    if not is_translate:
-        comm_context, action_proposal_dict = await _resolve_comm_context(
-            msg, user_id, current_user, session
+    async def prepare_turn():
+        """(action_proposal, memory_result, system_prompt) for this turn."""
+        memory = None
+        if not is_translate:
+            comm_context, proposal = await _resolve_comm_context(
+                msg, user_id, current_user, session
+            )
+            memory = await handle_memory_command(user_id, msg, session)
+        else:
+            comm_context, proposal = None, None
+        prompt = await _build_live_system_prompt(
+            request.mode,
+            msg,
+            user_id,
+            comm_context,
+            session,
+            memory_status=memory.prompt_context() if memory else None,
         )
-        memory_result = await handle_memory_command(user_id, msg, session)
+        return proposal, memory, prompt
+
+    # When Raghvi has to look something up first (mail, calendar), the stream opens at
+    # once with a status event so the app shows what she is doing while she looks.
+    # Otherwise context + prompt are resolved up front, so any failure is a normal HTTP
+    # error (not a half-open event stream).
+    lookup_status = None if is_translate else await _lookup_status(msg, user_id, session)
+    if lookup_status is None:
+        action_proposal_dict, memory_result, system_prompt = await prepare_turn()
     else:
-        comm_context, action_proposal_dict = None, None
-    system_prompt = await _build_live_system_prompt(
-        request.mode,
-        msg,
-        user_id,
-        comm_context,
-        session,
-        memory_status=memory_result.prompt_context() if memory_result else None,
-    )
+        action_proposal_dict, memory_result, system_prompt = None, None, ""
 
     conversation = None
     if not is_translate:
@@ -910,7 +945,17 @@ async def live_gemini_voice_stream(
         return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
     async def event_generator():
+        nonlocal action_proposal_dict, memory_result, system_prompt
         yield _sse("meta", {"user_message": msg})
+        if lookup_status is not None:
+            yield _sse("status", {"text": lookup_status})
+            try:
+                action_proposal_dict, memory_result, system_prompt = await prepare_turn()
+            except Exception:
+                logger.exception("Live turn lookup failed")
+                # A memory command may already have run: the app must not resend it.
+                yield _sse("error", {"detail": LIVE_REPLY_FAILED, "retryable": False})
+                return
 
         streamer = SpokenSentenceStreamer(use_tags=not is_translate)
 
@@ -938,7 +983,7 @@ async def live_gemini_voice_stream(
             async for delta in adapter.send_message_stream(
                 messages=messages,
                 system_prompt=system_prompt,
-                max_tokens=800,
+                max_tokens=LIVE_MAX_TOKENS,
                 temperature=0.7,
             ):
                 streamer.feed(delta)

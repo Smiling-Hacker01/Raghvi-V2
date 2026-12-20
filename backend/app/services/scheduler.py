@@ -88,7 +88,10 @@ async def run_email_sync(session: AsyncSession, limit: int = 15) -> int:
             results = await ConnectedAccountService.sync_all_accounts(
                 user_id=str(user_id), session=session, limit=limit
             )
-            total += sum(r.new_messages_count for r in results)
+            total += sum(r.synced_count for r in results)
+            for r in results:
+                if r.status == "error":
+                    logger.warning(f"email sync failed for account {r.account_id}")
         except Exception as e:
             logger.error(f"email sync failed for user {user_id}: {type(e).__name__}: {e}")
     if total:

@@ -1,7 +1,6 @@
 """Communication service — email search, context-aware human replies, WhatsApp & meetings."""
 
 import logging
-import re
 from typing import Any
 from uuid import UUID
 
@@ -798,49 +797,11 @@ class CommunicationService:
         if meeting:
             return meeting
 
-        lower = text.lower()
+        from app.services.email_lookup import parse_email_intent
 
-        # 2. Email check or search
-        if any(k in lower for k in ("mail", "email")):
-            # Detect multi-account target
-            account_target = None
-            if any(w in lower for w in ("work", "office", "kaam", "company")):
-                account_target = "work"
-            elif any(w in lower for w in ("personal", "private", "ghar")):
-                account_target = "personal"
-            elif any(w in lower for w in ("college", "university", "school")):
-                account_target = "college"
-
-            if any(k in lower for k in ("reply", "draft", "jawab")):
-                return {"type": "reply_email", "query": text, "account_label": account_target}
-            if any(
-                k in lower
-                for k in (
-                    "check",
-                    "search",
-                    "dhundo",
-                    "aaya",
-                    "new",
-                    "unread",
-                    "get",
-                    "got",
-                    "receive",
-                    "received",
-                    "any",
-                )
-            ):
-                sender = None
-                from_match = re.search(r"(?:from|ka|ki)\s+([a-zA-Z0-9]+)", text)
-                if from_match:
-                    sender = from_match.group(1)
-                return {
-                    "type": "check_email",
-                    "sender": sender,
-                    "account_label": account_target,
-                    "unread_only": "new" in lower or "unread" in lower,
-                }
-
-        return None
+        # Any question about their mail reaches the inbox; one that didn't would be
+        # answered with made-up emails.
+        return parse_email_intent(text)
 
     # -------------------------------------------------------------------------
     # 5. Real IMAP & SMTP Email Sync Engine

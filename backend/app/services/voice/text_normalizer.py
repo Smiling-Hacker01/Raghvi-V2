@@ -3,6 +3,7 @@
 import html
 import re
 
+from app.services.voice.number_speech import speak_numbers_hindi
 from app.services.voice.symbol_speech import speak_symbols, strip_leftover_symbols
 
 # Comprehensive emoji regex covering standard Unicode emojis and pictographs
@@ -27,6 +28,7 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     - Normalizes bullet points and numbered lists into naturally paused sentences
     - Strips emojis and stray symbols that cause neural vocoder stumbling
     - Normalizes common abbreviations ('AI' -> 'A.I.', 'e.g.' -> 'for example')
+    - Hindi mode: says numbers, times and dates in Hindi words (see ``number_speech``)
     - Applies authentic pronunciation phonetic anchors for 'Raghvi'
     - Collapses irregular whitespace into clean sentence punctuation
     """
@@ -98,6 +100,10 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     ]
     for pattern, replacement in abbreviations:
         cleaned = re.sub(pattern, replacement, cleaned)
+
+    # 10a. The Hindi voice garbles digits ("4:30", "1,500"): say them in Hindi words.
+    if is_hindi:
+        cleaned = speak_numbers_hindi(cleaned)
 
     # 10b. Drop symbols that carry no spoken meaning so they are never read literally.
     cleaned = strip_leftover_symbols(cleaned)
