@@ -1,0 +1,299 @@
+"""Understand what the user wants done, in their own words, with Gemini.
+
+Every chat turn, Gemini reads the latest message with the last few turns and fills in a
+fixed form: which action (or none) and its details, exactly as the user gave them. No
+phrase lists: "koi nayi mail hai kya", "inbox mein kuch aaya?" and "any mail from HR?"
+are all understood the same way, and so is an answer to Raghvi's own question ("kal 4
+baje") or a reference to something earlier ("abhi wali meeting ka link Rahul ko bhej do").
+
+Gemini only *reads* the request. It never acts: the form is checked and carried out by
+the same code as before (confirm cards, account checks, "connect in Settings"), and dates,
+times and links are resolved from real data, never taken on Gemini's word.
+
+When Gemini is switched off, has no key, fails or is slow, ``understand_request`` returns
+None and the caller falls back to the built-in pattern parsers.
+"""
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+logger = logging.getLogger(__name__)
+
+Action = Literal[
+    "none",
+    "set_alarm",
+    "set_timer",
+    "show_alarms",
+    "cancel_alarm",
+    "stop_timer",
+    "check_email",
+    "reply_email",
+    "check_whatsapp",
+    "send_whatsapp",
+    "schedule_meeting",
+    "add_calendar_event",
+    "view_calendar",
+    "reschedule_event",
+    "cancel_event",
+    "add_attendees",
+    "remove_attendees",
+    "remember",
+    "forget",
+    "unsupported",
+]
+
+ACTIONS: tuple[str, ...] = Action.__args__  # type: ignore[attr-defined]
+
+
+class UnderstoodRequest(BaseModel):
+    """What the user wants done. Every detail is what they said, or empty."""
+
+    action: Action = "none"
+    # When: a calendar date and a clock time as the user meant them.
+    date: str | None = None
+    time: str | None = None
+    in_minutes: int | None = None
+    timer_seconds: int | None = None
+    repeat_days: list[str] = Field(default_factory=list)
+    label: str | None = None
+    # New meetings and events.
+    title: str | None = None
+    duration_minutes: int | None = None
+    people: list[str] = Field(default_factory=list)
+    emails: list[str] = Field(default_factory=list)
+    no_invite: bool = False
+    # WhatsApp.
+    contact: str | None = None
+    message: str | None = None
+    message_is_meeting_link: bool = False
+    meeting_hint: str | None = None
+    # Email.
+    sender: str | None = None
+    account: Literal["work", "personal", "college"] | None = None
+    unread_only: bool = False
+    # Which existing calendar event, and what changes.
+    event_date: str | None = None
+    event_time: str | None = None
+    event_people: list[str] = Field(default_factory=list)
+    event_keywords: list[str] = Field(default_factory=list)
+    event_next: bool = False
+    new_date: str | None = None
+    new_time: str | None = None
+    shift_minutes: int | None = None
+    view_days: int | None = None
+    # Remember / forget.
+    memory: str | None = None
+    # Something Raghvi can't do (yet): a few words saying what it was.
+    unsupported_what: str | None = None
+
+
+_INSTRUCTIONS = """\
+You read one chat message sent to Raghvi, a personal assistant app, and fill in a form
+saying what the user wants Raghvi to DO right now. You never reply to the user.
+
+Today is {today} ({weekday}) in the user's timezone {timezone}; the time is {clock}.
+Dates for the next two weeks:
+{calendar}
+
+ACTIONS (pick exactly one):
+- set_alarm: an alarm on the phone. time, or in_minutes ("in 20 minutes"); repeat_days
+  (english weekday names, all seven for daily); label.
+- set_timer: a countdown. timer_seconds; label.
+- show_alarms: see/list/edit alarms. cancel_alarm: turn off an alarm (time if said).
+- stop_timer: stop the running timer.
+- check_email: anything about reading/checking their mail or inbox. sender if they name
+  who it is from; account work/personal/college if they say; unread_only only if they
+  say unread.
+- reply_email: reply to an email. message = what to say, if they said it.
+- check_whatsapp: read WhatsApp messages. contact if they name someone.
+- send_whatsapp: send a WhatsApp message. contact = the person exactly as named.
+  message = the words to send, taken from what the user said, in the same script they
+  used (you may turn "bol do ki main late hoon" into "Main late hoon", or "बोल दो कि मैं
+  लेट हूँ" into "मैं लेट हूँ"), never invented, translated or expanded. If they want to send the link of
+  a meeting, set message_is_meeting_link=true, meeting_hint = words identifying which
+  meeting ("latest" if they mean the one just made), and message = any words of their own.
+- schedule_meeting: a NEW meeting with people (gets a video link). title, date, time,
+  duration_minutes, people (names), emails (addresses given), no_invite if they say
+  not to invite anyone.
+- add_calendar_event: put a NEW plain event/block on their calendar (no meeting, no
+  invites). title, date, time, duration_minutes.
+- view_calendar: what is on their calendar/schedule. date; view_days (7 for a week).
+- reschedule_event / cancel_event / add_attendees / remove_attendees: change an EXISTING
+  event. Describe which one with event_date, event_time, event_people (people in it:
+  "Rahul wali meeting" -> ["Rahul"]), event_keywords (words of its title), event_next
+  (the next one). For reschedule: new_date and/or new_time, or
+  shift_minutes (negative for earlier). For attendees: people and/or emails.
+- remember: they ask Raghvi to remember something. memory = what, in their words.
+- forget: they ask Raghvi to forget something. memory = what.
+- unsupported: they clearly want Raghvi to DO something on their phone or accounts that
+  is not in this list (send a new email, make a phone call, book a cab, play music,
+  pay someone). unsupported_what = a few words saying what. If it IS one of the actions
+  above but details are missing ("Rahul ko whatsapp karo"), use that action with the
+  missing details empty, never unsupported.
+- none: anything else — chatting, questions about how things work, opinions, asking
+  whether something exists, and telling Raghvi about something that already happened
+  ("maine kal Rahul ko mail kiya tha", "my alarm didn't ring", "meeting achhi rahi"):
+  a request is something they want done now. Reminders ("remind me to ...", "yaad
+  dila dena") are handled elsewhere: none. ("yaad rakhna" is remember.)
+
+RULES:
+- Use the conversation: if the latest message answers Raghvi's question about an
+  unfinished request ("kal 4 baje", "subah", "rahul@x.com", "sirf mere liye"), fill the
+  form for that whole request with everything said so far. If the latest message is
+  about something else, ignore the old request.
+- If they ask for two things, fill in the first one only.
+- date: YYYY-MM-DD from the table above, only if they said a day. Never guess one.
+- time: "6:30 am" / "6 pm" style when morning/evening is clear (subah, shaam, raat,
+  dopahar, am, pm, or a 24-hour time); "6 baje" / "6:30 baje" when it is not. Never guess
+  morning or evening. Empty if no time was said.
+- Never invent names, addresses, message words, titles or times. Leave unknown details
+  empty: Raghvi will ask for them.
+- Words may be in Hindi (Devanagari), Hinglish or English. Write people's names in
+  English letters, as a phone would save them (राहुल -> Rahul).
+
+{recent}
+CONVERSATION (oldest first; the last line is the message to read):
+{conversation}
+"""
+
+
+def _calendar_table(now: datetime) -> str:
+    rows = []
+    for offset in range(15):
+        day = now.date() + timedelta(days=offset)
+        tag = " (today)" if offset == 0 else " (tomorrow, kal)" if offset == 1 else ""
+        rows.append(f"  {day.isoformat()} {day.strftime('%A')}{tag}")
+    return "\n".join(rows)
+
+
+def build_prompt(
+    conversation: list[dict[str, str]],
+    now: datetime,
+    timezone: str,
+    recent_meetings: list[str] | None = None,
+) -> str:
+    """The instructions plus the conversation, for one understanding call."""
+    lines = []
+    for turn in conversation:
+        who = "User" if turn.get("role") == "user" else "Raghvi"
+        text = " ".join((turn.get("content") or "").split())
+        lines.append(f"{who}: {text[:600]}")
+    recent = ""
+    if recent_meetings:
+        recent = "MEETINGS RAGHVI SET UP RECENTLY (newest first):\n" + "\n".join(
+            f"  - {m}" for m in recent_meetings
+        )
+        recent += "\n"
+    return _INSTRUCTIONS.format(
+        today=now.date().isoformat(),
+        weekday=now.strftime("%A"),
+        timezone=timezone,
+        clock=now.strftime("%I:%M %p").lstrip("0"),
+        calendar=_calendar_table(now),
+        recent=recent,
+        conversation="\n".join(lines),
+    )
+
+
+def parse_reply(text: str) -> UnderstoodRequest | None:
+    """The form from Gemini's JSON reply, or None if it isn't a valid form."""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        logger.warning("Request understanding returned non-JSON")
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("action") not in ACTIONS:
+        data["action"] = "none"
+    try:
+        return UnderstoodRequest.model_validate(data)
+    except ValidationError as e:
+        logger.warning(f"Request understanding returned an invalid form: {e.error_count()} errors")
+        return None
+
+
+async def understand_request(
+    conversation: list[dict[str, str]],
+    now: datetime,
+    timezone: str,
+    recent_meetings: list[str] | None = None,
+) -> UnderstoodRequest | None:
+    """What the last message in ``conversation`` asks Raghvi to do.
+
+    None when understanding is unavailable (off, no key, error, timeout): the caller then
+    uses the pattern parsers. A form with action "none" means: nothing to do, just talk.
+    """
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    if not settings.request_understanding_enabled or not settings.gemini_api_key:
+        return None
+    if not conversation:
+        return None
+    prompt = build_prompt(conversation, now, timezone, recent_meetings)
+    try:
+        text = await asyncio.wait_for(
+            _ask_with_retry(prompt, settings.request_understanding_model or settings.gemini_model),
+            timeout=settings.request_understanding_timeout_seconds,
+        )
+    except TimeoutError:
+        logger.warning("Request understanding timed out; using the pattern parsers")
+        return None
+    except Exception as e:
+        code = getattr(e, "code", None) or getattr(e, "status_code", None) or "?"
+        logger.warning(
+            f"Request understanding failed ({type(e).__name__} {code}); using the parsers"
+        )
+        return None
+    return parse_reply(text)
+
+
+_client = None
+_RETRY_DELAY_SECONDS = 0.4
+
+
+async def _ask_with_retry(prompt: str, model: str) -> str:
+    """Gemini is often briefly overloaded (503): one quick retry, within the timeout."""
+    try:
+        return await _ask_gemini(prompt, model)
+    except Exception as e:
+        if not _is_overloaded(e):
+            raise
+        logger.info("Gemini busy while understanding a request; retrying once")
+        await asyncio.sleep(_RETRY_DELAY_SECONDS)
+        return await _ask_gemini(prompt, model)
+
+
+def _is_overloaded(error: Exception) -> bool:
+    code = getattr(error, "code", None) or getattr(error, "status_code", None)
+    # Not 429: over quota, a retry only uses up more of it.
+    return code in (500, 503) or "503" in str(error)[:40] or "UNAVAILABLE" in str(error)
+
+
+async def _ask_gemini(prompt: str, model: str) -> str:
+    """One JSON-only Gemini call shaped by the form's schema."""
+    global _client
+    from google.genai import Client
+    from google.genai.types import GenerateContentConfig
+
+    from app.core.config import get_settings
+
+    if _client is None:
+        _client = Client(api_key=get_settings().gemini_api_key)
+    response = await _client.aio.models.generate_content(
+        model=model,
+        contents=prompt,
+        config=GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=600,
+            response_mime_type="application/json",
+            response_schema=UnderstoodRequest,
+        ),
+    )
+    return response.text or ""
