@@ -202,7 +202,8 @@ class DeviceCommand:
                 "[DEVICE ACTION: NEEDS DETAIL]\n"
                 f"{self.question}\n"
                 "Nothing has been set. Ask exactly this, briefly; do not say an alarm or "
-                "timer is set."
+                "timer is set. Once they answer, you will set it on their phone, so keep "
+                "asking until you have it, and never tell them to set it themselves."
             )
         doing = {
             "set_alarm": f"ask the phone's Clock app to set an alarm: {self.summary}",
@@ -243,6 +244,10 @@ def parse_duration_seconds(text: str) -> int | None:
     found = False
     for m in _DURATION_PART.finditer(text):
         qty_token, unit_token = m.group(1), m.group(2)
+        # A one-letter unit only follows a number ("2h", "10 m"): "saath" (with) is not
+        # "saat h" (7 hours) and "teens" is not "teen s".
+        if len(unit_token) == 1 and not qty_token[0].isdigit():
+            continue
         # "do" is also an English verb and a Hindi request word ("laga do"): only count
         # it as "two" when a unit follows directly.
         for unit_re, seconds in _UNIT_SECONDS:
@@ -454,6 +459,9 @@ def parse_device_command(message: str) -> DeviceCommand | None:
     """Return the alarm/timer command in ``message``, or None if it is not one."""
     if not message or not message.strip():
         return None
+    from app.services.command_text import romanize_command
+
+    message = romanize_command(message)
     text = " ".join(message.strip().split())
     low = text.lower()
     if yields_to_memory_or_reminder(text):

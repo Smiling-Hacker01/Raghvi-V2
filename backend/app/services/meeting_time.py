@@ -142,6 +142,16 @@ def resolve_meeting_start(
     tz = get_timezone(tz_name)
     current = (now or datetime.now(tz)).astimezone(tz)
 
+    if not (date_text or "").strip() and not (time_text or "").strip():
+        raise MeetingTimeError("The meeting day and time are missing")
+    if not (date_text or "").strip() and (time_text or "").strip():
+        # "Meeting at 4 pm" with no day means today, while that time is still ahead.
+        # The user sees the full date on the card before anything is created.
+        today = datetime.combine(current.date(), resolve_meeting_time(time_text), tzinfo=tz)
+        if today > current:
+            return today
+        raise MeetingTimeError("The meeting date is missing (that time has passed today)")
+
     start = datetime.combine(
         resolve_meeting_date(date_text, current.date()),
         resolve_meeting_time(time_text),

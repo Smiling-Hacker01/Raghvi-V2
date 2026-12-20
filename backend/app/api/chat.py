@@ -1,7 +1,6 @@
 """Chat endpoints."""
 
 import logging
-import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -457,8 +456,12 @@ async def _resolve_comm_context(
     Returns (communication_context, action_proposal_dict); (None, None) when the
     message is not a communication command or the lookup fails.
     """
+    from app.services.command_text import command_text_for
     from app.services.communication_service import CommunicationService
     from app.services.device_commands import parse_device_command
+
+    # A short answer to Raghvi's question ("subah", "kal 4 baje") completes the request.
+    msg = await command_text_for(msg, user_id, session)
 
     # Alarms/timers run on the phone (Clock app); the app executes the device action.
     device_command = parse_device_command(msg)
@@ -544,29 +547,10 @@ async def _resolve_comm_context(
 
         elif itype == "schedule_meeting":
             from app.services.calendar_service import user_timezone
-            from app.services.meeting_time import MeetingTimeError
 
-            try:
-                proposal = await CommunicationService.schedule_meeting_action(
-                    user_id=u_id,
-                    title=comm_intent.get("title") or "Meeting",
-                    date=comm_intent.get("date"),
-                    start_time=comm_intent.get("time"),
-                    attendees=comm_intent.get("attendees", []),
-                    session=db_sess,
-                    timezone=user_timezone(current_user),
-                )
-            except MeetingTimeError as e:
-                comm_context = CommunicationService.meeting_needs_details_context(str(e))
-            else:
-                comm_context = CommunicationService.meeting_awaiting_confirmation_context(proposal)
-                action_proposal_dict = {
-                    "proposal_id": str(proposal.id),
-                    "action_type": "schedule_meeting",
-                    "parameters": proposal.parameters or {},
-                    "description": proposal.description,
-                    "meet_link": None,
-                }
+            comm_context, action_proposal_dict = await CommunicationService.propose_meeting(
+                comm_intent, u_id, db_sess, user_timezone(current_user)
+            )
     except Exception as e:
         logger.warning(f"Error checking communication context in live voice: {e}")
 
@@ -726,11 +710,10 @@ async def live_gemini_voice(
     # The persona prompt replies in <emotion>/<voice_text>/<chat_text>; pull out the
     # spoken (Devanagari) part for TTS and the chat part for display.
     if request.mode != "translate":
-        _flags = re.DOTALL | re.IGNORECASE
-        _voice = re.search(r"<voice_text>(.*?)</voice_text>", reply_text, _flags)
-        _chat = re.search(r"<chat_text>(.*?)</chat_text>", reply_text, _flags)
-        spoken_source = _voice.group(1).strip() if _voice else reply_text
-        reply_text = _chat.group(1).strip() if _chat else spoken_source
+        from app.services.ai.reply_tags import split_persona_reply
+
+        parts = split_persona_reply(reply_text)
+        spoken_source, reply_text = parts.spoken, parts.display
     else:
         spoken_source = reply_text
 
@@ -969,11 +952,11 @@ async def live_gemini_voice_stream(
             display_text = raw.strip()
             spoken_source = raw.strip()
         else:
-            flags = re.DOTALL | re.IGNORECASE
-            _voice = re.search(r"<voice_text>(.*?)</voice_text>", raw, flags)
-            _chat = re.search(r"<chat_text>(.*?)</chat_text>", raw, flags)
-            spoken_source = _voice.group(1).strip() if _voice else raw.strip()
-            display_text = _chat.group(1).strip() if _chat else spoken_source
+            from app.services.ai.reply_tags import split_persona_reply
+
+            # Tolerates a reply cut short before its closing tags: never shows raw tags.
+            parts = split_persona_reply(raw)
+            spoken_source, display_text = parts.spoken, parts.display
 
         # Smooth, single-call synthesis: speak the whole reply in one shot so the
         # voice flows naturally instead of pausing/resetting between sentences.
