@@ -2,7 +2,12 @@
 
 ## Overview
 
-This guide covers deploying the Raghvi backend to production/staging environments. The Android app is distributed via internal testing (Google Play Internal Testing or direct APK).
+This guide covers deploying the Raghvi backend and distributing the Android app.
+
+> **Current production**: the backend runs on **Render** (free Docker web service, auto-deploys
+> `main`) with **Neon** Postgres + pgvector. Follow [RENDER.md](RENDER.md) for that setup.
+> The Kubernetes and Compose sections below are a reference for moving to a larger setup later;
+> nothing in the repo deploys them today.
 
 ---
 
@@ -22,74 +27,40 @@ This guide covers deploying the Raghvi backend to production/staging environment
 
 | Service | Purpose | Required For |
 |---------|---------|--------------|
-| PostgreSQL | Primary database | All features |
-| Redis | Caching, rate limiting, background jobs | Production scaling |
-| Stripe | Payments, subscriptions | Voice features, monetization |
-| AI Providers | LLM inference | Chat (at least 1) |
-| Voice Providers | TTS, cloning | Voice features |
+| PostgreSQL + pgvector | Primary database, memory vectors | All features |
+| Gemini | Replies, request understanding, embeddings | Chat (required) |
+| Other AI providers | Fallback replies | Optional |
+| Google Cloud OAuth client | Per-user Gmail and Calendar | Mail, calendar, meetings |
+| Firebase Cloud Messaging | Push notifications | Reminders, briefings |
+| Brevo | Transactional email (password reset) | Account emails |
+| Stripe / Razorpay / Google Play | Payments, subscriptions | Premium |
+| Voice providers | TTS, cloning (`edge_tts` needs no key) | Premium voices |
 | AWS S3 | Voice sample storage | Voice cloning |
-| Email (SendGrid, SES) | Transactional emails | Account verification, receipts |
+
+Redis is not used today: rate limiting and the background scheduler run inside the app.
 
 ---
 
 ## Environment Configuration
 
-### Required Environment Variables
+### Environment Variables
+
+Every setting, with defaults and notes, is in [backend/.env.example](../../backend/.env.example)
+(it mirrors `backend/app/core/config.py`). The minimum for a working deployment:
 
 ```env
-# Database
-DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/raghvi
-POSTGRES_POOL_SIZE=20
-POSTGRES_MAX_OVERFLOW=10
-
-# Redis (production)
-REDIS_URL=redis://:password@host:6379/0
-
-# JWT
+DATABASE_URL=postgresql://user:pass@host/raghvi?sslmode=require   # coerced to asyncpg
 JWT_SECRET_KEY=<32+ char random string>
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=15
-REFRESH_TOKEN_EXPIRE_DAYS=30
-
-# AI Providers (at least one)
+GEMINI_API_KEY=...
 AI_PROVIDER=gemini
-OPENAI_API_KEY=sk-...
-GEMINI_API_KEY=AIzaSy...
-GROQ_API_KEY=gsk_...
-OPENROUTER_API_KEY=sk-or-...
-HUGGINGFACE_API_KEY=hf_...
-GITHUB_TOKEN=ghp_...
-
-# Voice Providers
-ELEVENLABS_API_KEY=...
-CARTESIA_API_KEY=...
-DEEPGRAM_API_KEY=...
-NVIDIA_API_KEY=...
-VOICE_PROVIDER_PRIORITY=elevenlabs,cartesia,deepgram,coqui_xtts
-
-# Stripe
-STRIPE_API_KEY=sk_live_...
-STRIPE_PUBLISHABLE_KEY=pk_live_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-STRIPE_PRICE_ID_FREE=price_...
-STRIPE_PRICE_ID_PRO=price_...
-STRIPE_PRICE_ID_PREMIUM=price_...
-
-# AWS/S3
-AWS_ACCESS_KEY_ID=...
-AWS_SECRET_ACCESS_KEY=...
-S3_BUCKET=raghvi-voice-prod
-S3_REGION=us-east-1
-S3_VOICE_PREFIX=voices/
-
-# CORS
-CORS_ALLOWED_ORIGINS=https://app.raghvi.example.com,https://staging.raghvi.example.com
-
-# App
-ENVIRONMENT=production
-LOG_LEVEL=info
-SENTRY_DSN=https://...@sentry.io/...
+GEMINI_MODEL=gemini-flash-latest
+REQUEST_UNDERSTANDING_MODEL=gemini-flash-lite-latest
 ```
+
+Add these for the features you use: `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI`
+(mail and calendar), `FCM_PROJECT_ID` + `FCM_CREDENTIALS_PATH` (push), `BREVO_API_KEY` +
+`EMAIL_FROM` (password reset emails), payment keys for your `PAYMENT_PROVIDER`, `CORS_ALLOW_ORIGINS`
+(web clients only), `SENTRY_DSN`. An empty key turns its feature off; the app still boots.
 
 ### Secrets Management
 
@@ -107,46 +78,15 @@ SENTRY_DSN=https://...@sentry.io/...
 ### Build
 
 ```bash
-# Multi-platform build for production
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/your-org/raghvi-backend:v1.2.3 \
-  --push \
-  ./backend
+docker build -t raghvi-backend ./backend
 ```
 
-### Dockerfile (backend/Dockerfile)
+### What the image does (`backend/Dockerfile`, `backend/entrypoint.sh`)
 
-```dockerfile
-FROM python:3.13-slim
-
-WORKDIR /app
-
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
-# Copy dependency files
-COPY pyproject.toml uv.lock ./
-
-# Install dependencies
-RUN uv sync --locked --no-dev
-
-# Copy application
-COPY . .
-
-# Non-root user
-RUN useradd --create-home --shell /bin/bash app \
-    && chown -R app:app /app
-USER app
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
-
-EXPOSE 8000
-
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
-```
+- Multi-stage build on `python:3.13-slim`; dependencies installed with `uv sync --locked --no-dev`.
+- Runs as a non-root `app` user and exposes port `8000`.
+- On start, `entrypoint.sh` runs `alembic upgrade head`, seeds subscription plans, then starts
+  `uvicorn app.main:app` (one worker; the in-process scheduler expects a single instance).
 
 ---
 
@@ -154,12 +94,12 @@ CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "800
 
 ### Run Migrations
 
-```bash
-# Option 1: As init container (Kubernetes)
-# Option 2: Pre-deploy step in CI/CD
-# Option 3: Manual (staging only)
+Migrations run automatically when the container starts (`entrypoint.sh`). To run them by hand
+against a database:
 
-uv run alembic upgrade head
+```bash
+cd backend
+DATABASE_URL=... uv run alembic upgrade head
 ```
 
 ### Migration Strategy
@@ -170,7 +110,10 @@ uv run alembic upgrade head
 
 ---
 
-## Kubernetes Deployment (Recommended)
+## Kubernetes Deployment (reference for later)
+
+> Not used today. If you run more than one replica, turn the scheduler on in only one of them
+> (`SCHEDULER_ENABLED=false` elsewhere), or move background work to a separate worker.
 
 ### Namespace
 
@@ -448,22 +391,26 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;  -- For future full-text search
 
 ---
 
-## Stripe Configuration
+## Payment Configuration (Stripe shown; Razorpay and Google Play work the same way)
 
 ### Products & Prices
 
-Create in Stripe Dashboard:
+The plan catalog is seeded on every start by `backend/scripts/seed_subscriptions.py`:
 
-| Product | Price ID | Amount | Interval |
-|---------|----------|--------|----------|
-| Free | price_free | $0 | month |
-| Pro | price_pro | $9.99 | month |
-| Premium | price_premium | $24.99 | month |
+| Plan id | Name | Price (display) | Sold through |
+|---------|------|-----------------|--------------|
+| `free` | Free | ₹0 | — |
+| `premium_monthly` | Raghvi Premium (Monthly) | ₹299 | Google Play `raghvi_premium_monthly` |
+| `premium_annual` | Raghvi Premium (Annual) | ₹2990 | Google Play `raghvi_premium_annual` |
+
+The Play Console is the source of truth for what users are charged. The older USD tiers
+(`pro`, `premium`, `platinum`) are deactivated by the seed. For Stripe or Razorpay, create matching
+products in their dashboards and map them (`RAZORPAY_PLAN_IDS`, `PAYMENT_PROVIDER_CONFIG`).
 
 ### Webhook Endpoint
 
 ```
-URL: https://api.raghvi.example.com/webhooks/stripe
+URL: https://raghvi-backend.onrender.com/webhooks/stripe   (Razorpay: /webhooks/razorpay, Google Play RTDN: /webhooks/google_play)
 Events:
   - checkout.session.completed
   - customer.subscription.created
@@ -477,79 +424,22 @@ Events:
 
 Use Stripe test keys for staging:
 - `sk_test_...` / `pk_test_...`
-- Webhook: `https://staging-api.raghvi.example.com/webhooks/stripe`
+- Webhook: your test deployment's `/webhooks/stripe`
 
 ---
 
 ## CI/CD Pipeline
 
-### GitHub Actions (`.github/workflows/deploy.yml`)
+### What runs today
 
-```yaml
-name: Deploy to Staging
+| Workflow | What it does |
+|----------|--------------|
+| `.github/workflows/backend-ci.yml` | Ruff lint and format; tests on PostgreSQL after Alembic migrations (≥70% coverage); Docker build and start; Gitleaks secret scan; Bandit and pip-audit |
+| `.github/workflows/android-ci.yml` | Android build and unit tests |
+| `.github/workflows/keep-warm.yml` | Pings the Render `/health` URL so the free instance doesn't sleep |
 
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-jobs:
-  test:
-    uses: ./.github/workflows/backend-ci.yml
-
-  build-and-push:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and push
-        uses: docker/build-push-action@v5
-        with:
-          context: ./backend
-          push: true
-          tags: ghcr.io/${{ github.repository }}/backend:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  deploy-staging:
-    needs: build-and-push
-    runs-on: ubuntu-latest
-    environment: staging
-    steps:
-      - name: Deploy to Kubernetes
-        run: |
-          kubectl set image deployment/raghvi-backend \
-            backend=ghcr.io/${{ github.repository }}/backend:${{ github.sha}} \
-            -n raghvi-staging
-          kubectl rollout status deployment/raghvi-backend -n raghvi-staging
-
-  deploy-production:
-    needs: build-and-push
-    runs-on: ubuntu-latest
-    environment: production
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    steps:
-      - name: Deploy to Kubernetes
-        run: |
-          kubectl set image deployment/raghvi-backend \
-            backend=ghcr.io/${{ github.repository }}/backend:${{ github.sha}} \
-            -n raghvi
-          kubectl rollout status deployment/raghvi-backend -n raghvi
-```
-
-### Required GitHub Environments
-
-- `staging` — Auto-deploy on main branch push
-- `production` — Manual approval required
-
-### Required Secrets (GitHub)
-
-| Secret | Description |
-|--------|-------------|
-| `KUBECONFIG_STAGING` | Base64 kubeconfig for staging cluster |
-| `KUBECONFIG_PRODUCTION` | Base64 kubeconfig for production cluster |
-| `GHCR_TOKEN` | GitHub Container Registry token |
-| `STRIPE_WEBHOOK_SECRET` | For local testing |
+Pull requests to `main` need every check green before merging. Render auto-deploys `main` after
+the merge (`autoDeploy: true` in `render.yaml`); there is no separate deploy workflow.
 
 ---
 
@@ -578,14 +468,11 @@ cd android
 
 ### App Configuration
 
-Update `android/app/src/main/java/com/raghvi/assistant/network/ApiClient.kt`:
+The backend URL is `BASE_URL` in `android/app/build.gradle.kts`:
 
 ```kotlin
-// Production
-private const val BASE_URL = "https://api.raghvi.example.com/"
-
-// Staging
-private const val BASE_URL = "https://staging-api.raghvi.example.com/"
+buildConfigField("String", "BASE_URL", "\"https://raghvi-backend.onrender.com/\"")
+// Emulator against a local backend: "http://10.0.2.2:8000/"
 ```
 
 ---
@@ -596,32 +483,39 @@ private const val BASE_URL = "https://staging-api.raghvi.example.com/"
 
 ```bash
 # Backend health
-curl https://api.raghvi.example.com/health
-curl https://api.raghvi.example.com/ready
+curl https://raghvi-backend.onrender.com/health
+curl https://raghvi-backend.onrender.com/ready
 
 # API smoke test
-curl -X POST https://api.raghvi.example.com/auth/login \
+curl -X POST https://raghvi-backend.onrender.com/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"test","password":"test"}'
+  -d '{"username":"<user>","password":"<password>"}'
 
 # Voice synthesis
-curl -X POST https://api.raghvi.example.com/voices/synthesize \
+curl -X POST https://raghvi-backend.onrender.com/voices/synthesize \
   -H "Authorization: Bearer <token>" \
   -F "text=Hello world"
 ```
 
 ### Monitoring Dashboards
 
-- **Latency**: p50, p95, p99 for `/chat/send`, `/chat/send-with-voice`
+- **Latency**: p50, p95, p99 for `/chat/send` and `/chat/live-gemini-voice/stream`
+- **Request understanding**: how often it falls back to the parsers (log line
+  "understanding failed (...); using the parsers") — a rise usually means a Gemini quota limit
 - **Error Rate**: 5xx by endpoint
 - **AI Provider Failover Rate**: Chain attempts per request
 - **Voice Synthesis Latency**: Per provider
 - **Database**: Connections, query latency, replication lag
-- **Stripe**: Webhook success rate, subscription events
+- **Payments**: Webhook success rate per provider, subscription events
 
 ---
 
 ## Rollback Procedure
+
+**Render (current)**: Dashboard → raghvi-backend → Events → pick the last good deploy →
+"Rollback to this deploy", or revert the commit on `main`. If the bad release included a migration,
+check that the old code works with the new schema before rolling back, or downgrade the migration
+first.
 
 ```bash
 # Kubernetes
@@ -642,8 +536,8 @@ uv run alembic downgrade -1
 - [ ] All secrets in secret manager (not env vars in repo)
 - [ ] TLS 1.2+ enforced (HSTS, secure headers)
 - [ ] CORS restricted to known origins
-- [ ] Rate limiting on auth endpoints
-- [ ] Stripe webhook signature verification
+- [ ] Rate limiting on (`RATE_LIMIT_ENABLED=true`, per IP)
+- [ ] Payment webhook verification for every enabled provider
 - [ ] S3 bucket: private, no public access
 - [ ] Database: SSL required, no public access
 - [ ] Sentry/APM configured for error tracking

@@ -2,7 +2,14 @@
 
 ## Overview
 
-Raghvi uses a **multi-provider AI chain** with automatic failover to ensure the assistant is never unavailable due to a single provider outage. The system abstracts provider differences behind a unified adapter interface, preserving Raghvi's personality across all provider attempts.
+Raghvi uses AI in two steps on every chat turn:
+
+1. **Request understanding** — one structured Gemini call works out what the user wants
+   (alarm, mail, calendar, WhatsApp, memory, or just conversation). Existing, tested services then
+   carry it out with real data.
+2. **Reply** — a **multi-provider AI chain** with automatic failover writes Raghvi's answer, so a
+   single provider outage never leaves her silent. Provider differences sit behind one adapter
+   interface, and her personality is the same on every provider.
 
 ---
 
@@ -37,8 +44,8 @@ class AIProviderAdapter(ABC):
 
 | Provider | Adapter Class | Model | Key Features |
 |----------|---------------|-------|--------------|
-| OpenAI | `OpenAIAdapter` | gpt-4o | Primary premium option |
-| Google Gemini | `GeminiAdapter` | gemini-2.0-flash | Free tier, fast |
+| Google Gemini | `GeminiAdapter` | `GEMINI_MODEL` (production: gemini-flash-latest) | Primary in production; also embeddings and request understanding |
+| OpenAI | `OpenAIAdapter` | gpt-4o | Paid, last in the fallback order |
 | Groq | `GroqAdapter` | llama-3.3-70b-versatile | Ultra-fast inference |
 | GitHub Models | `GitHubModelsAdapter` | gpt-4o | GitHub token auth |
 | OpenRouter | `OpenRouterAdapter` | openai/gpt-4o-mini | Unified API for many models |
@@ -65,7 +72,8 @@ class AIProviderChain:
 
 **Location**: `backend/app/services/ai/chain.py`
 
-**Failover Order**: Primary → Groq → GitHub → Gemini → OpenRouter → HuggingFace → OpenAI
+**Failover Order**: `AI_PROVIDER` first, then OpenRouter → Groq → Gemini → GitHub Models →
+HuggingFace → OpenAI. Only providers whose key is set are loaded.
 
 ### 4. AIClient (Business Logic Facade)
 
@@ -91,9 +99,11 @@ async def build_system_prompt(
     # 1. Base Raghvi personality
     # 2. Creator profile (singleton, cached)
     # 3. User profile (name, preferences)
-    # 4. Relevant memories (top-9 from TF-IDF)
+    # 4. Relevant memories (up to 9, pgvector similarity)
     # 5. Active tasks (due soon, overdue)
     # 6. Current date/time context
+    # 7. Private notes from the app: lookup results ([EMAILS], calendar, WhatsApp),
+    #    action status, memory status, "[CAN'T DO THIS YET]"
 ```
 
 **Location**: `backend/app/services/ai/prompt.py`
@@ -106,17 +116,27 @@ async def build_system_prompt(
 User Message
     │
     ▼
-/chat/send endpoint
+/chat/send  or  /chat/live-gemini-voice(/stream)
     │
     ▼
-ChatService.send_message()
+understand_turn()  (services/turn_requests.py)
     │
-    ├─► Get/create conversation (parallel)
-    ├─► Retrieve relevant memories via TF-IDF (parallel)
-    ├─► Get active tasks (parallel)
+    ├─► Load the last 8 messages (30 min) and recent meetings
+    ├─► understand_request(): Gemini, JSON schema, temperature 0
+    │       └─ on no key / timeout / 429 / error → pattern parsers (same result shape)
+    ├─► Check Gemini's output: WhatsApp text must be the user's own words, unclear
+    │   times are asked, names match event titles or attendees
     │
     ▼
-build_system_prompt() ───► Includes: personality + creator + profile + memories + tasks
+carry_out()  ───► device action, calendar lookup or change, mail lookup or reply,
+    │             WhatsApp draft (incl. a meeting's real link), memory save,
+    │             or an honest "can't do this yet"
+    │             (the live stream sends a `status` event meanwhile)
+    ▼
+Retrieve memories (pgvector, TF-IDF fallback) + active tasks
+    │
+    ▼
+build_system_prompt() ───► personality + creator + profile + memories + tasks + lookup results
     │
     ▼
 get_ai_client().send_message()
@@ -124,13 +144,8 @@ get_ai_client().send_message()
     ▼
 AIProviderChain.send_message()
     │
-    ├─► Try primary provider
-    ├─► On failure: try Groq
-    ├─► On failure: try GitHub Models
-    ├─► On failure: try Gemini
-    ├─► On failure: try OpenRouter
-    ├─► On failure: try HuggingFace
-    └─► On failure: try OpenAI
+    ├─► Try AI_PROVIDER
+    └─► On failure: OpenRouter → Groq → Gemini → GitHub Models → HuggingFace → OpenAI
     │
     ▼
 Parse XML response (<emotion>, <voice_text>, <chat_text>)
@@ -139,11 +154,43 @@ Parse XML response (<emotion>, <voice_text>, <chat_text>)
 Store user + assistant messages
     │
     ▼
-Background: Extract memories & tasks (non-blocking)
+Background job: extract memories & tasks (durable queue, retried)
     │
     ▼
-Return response
+Return response (+ action_proposal for the app or a confirm card)
 ```
+
+---
+
+## Request Understanding
+
+**Location**: `backend/app/services/request_understanding.py` (the Gemini call) and
+`backend/app/services/turn_requests.py` (mapping, checks, carrying out).
+
+- **Input**: the recent conversation as `User:` / `Raghvi:` lines (last line is the new message),
+  a 15-day date table in the user's timezone, and recent meetings Raghvi scheduled.
+- **Output**: an `UnderstoodRequest` (pydantic, sent as the JSON response schema) with one action —
+  `set_alarm`, `set_timer`, `show_alarms`, `cancel_alarm`, `stop_timer`, `check_email`,
+  `reply_email`, `check_whatsapp`, `send_whatsapp`, `schedule_meeting`, `add_calendar_event`,
+  `view_calendar`, `reschedule_event`, `cancel_event`, `add_attendees`, `remove_attendees`,
+  `remember`, `forget`, `unsupported` or `none` — and only the details the user actually said.
+- **Rules in the prompt**: finish an unfinished request from earlier turns, drop it on a topic
+  change, never invent dates, times, names or message text, keep the user's script for message
+  text, treat stories about the past and plain questions as `none`.
+- **Checks after the call**: unknown actions become `none`; a WhatsApp message must be mostly the
+  user's own words (`grounded()`), otherwise Raghvi asks what to send; alarms without AM/PM are
+  asked; meeting links come only from real events (Raghvi's executed proposals, then Google
+  Calendar), with "which meeting?" when several match.
+- **Fallback**: when understanding is off, has no key, times out, hits a quota (no retry on 429)
+  or fails (one retry on 503), the pattern parsers run in their original order. They understand
+  spoken times ("saade chhe baje"), meeting-link requests and message follow-ups too.
+- **Settings**: `REQUEST_UNDERSTANDING_ENABLED`, `REQUEST_UNDERSTANDING_MODEL` (default
+  `gemini-flash-lite-latest`, separate from the reply model's quota),
+  `REQUEST_UNDERSTANDING_TIMEOUT_SECONDS` (6).
+- **Cost**: one extra Gemini call (~2 s) per turn; the live stream shows moving dots meanwhile.
+- **Tests**: `tests/test_turn_understanding.py` (stubbed Gemini) and
+  `tests/integration/test_understanding_real_llm.py` (31 real cases, opt-in with
+  `RUN_LLM_INTEGRATION_TESTS=1`).
 
 ---
 
@@ -154,29 +201,26 @@ Return response
 ```env
 # Primary provider (attempted first)
 AI_PROVIDER=gemini
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-flash-latest
 
-# Provider API keys (at least one required)
-OPENAI_API_KEY=sk-...
-GEMINI_API_KEY=AIzaSy...
-GROQ_API_KEY=gsk_...
-OPENROUTER_API_KEY=sk-or-...
-HUGGINGFACE_API_KEY=hf_...
-GITHUB_TOKEN=ghp_...
+# Request understanding
+REQUEST_UNDERSTANDING_ENABLED=true
+REQUEST_UNDERSTANDING_MODEL=gemini-flash-lite-latest
+REQUEST_UNDERSTANDING_TIMEOUT_SECONDS=6
 
-# Model overrides (optional)
-OPENAI_MODEL=gpt-4o
-GEMINI_MODEL=gemini-2.0-flash
-GROQ_MODEL=llama-3.3-70b-versatile
-OPENROUTER_MODEL=openai/gpt-4o-mini
-HUGGINGFACE_MODEL=microsoft/Phi-3-mini-4k-instruct
-GITHUB_MODEL=gpt-4o
+# Optional fallbacks: any key set joins the chain
+OPEN_ROUTER_API_KEY=
+GROQ_API_KEY=
+GITHUB_TOKEN=
+HUGGING_FACE_API_KEY=
+OPENAI_API_KEY=
 
-# Timeouts (seconds)
-OPENAI_TIMEOUT_SECONDS=15
-GEMINI_TIMEOUT_SECONDS=15
-GROQ_TIMEOUT_SECONDS=15
-...
+# Upper bound for one whole reply across the chain
+AI_REQUEST_TIMEOUT_SECONDS=25
 ```
+
+Every setting, with defaults and notes, is in `backend/.env.example`.
 
 ### Settings Class
 
@@ -203,9 +247,8 @@ All provider failures return friendly messages via `get_error_response()`:
 
 | Scenario | Response |
 |----------|----------|
-| LLM timeout | "Sorry, I got distracted for a moment. Can you repeat that?" |
-| All providers down | "My mind just went blank. Can you try that again in a moment?" |
-| Config error | "I'm having trouble getting started. Please check your AI provider configuration." |
+| LLM failure or timeout | A short, friendly line such as "Hold on, I lost my train of thought for a sec. Can you repeat that?" |
+| Lookup failed (mail, calendar, WhatsApp) | Raghvi says she couldn't check, instead of guessing |
 
 **Location**: `backend/app/services/ai/prompt.py`
 

@@ -39,8 +39,16 @@ by hand.
    service's **Environment** tab:
    - `DATABASE_URL` — the Neon pooled connection string from step 1. The app coerces
      the bare `postgresql://` URL to the `asyncpg` driver automatically.
-   - `GEMINI_API_KEY` — required (chat + embeddings).
-   - Stripe / AWS / Google OAuth keys — only for the features you use.
+   - `GEMINI_API_KEY` — required (replies, request understanding, embeddings).
+   - `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`
+     (`https://<service>.onrender.com/connected-accounts/oauth/google/callback`) — for Gmail and
+     Calendar.
+   - Payment, AWS and voice-provider keys — only for the features you use.
+   - Not in `render.yaml`, add them by hand when needed: `GEMINI_MODEL` (production uses
+     `gemini-flash-latest`), `REQUEST_UNDERSTANDING_MODEL` (defaults to
+     `gemini-flash-lite-latest`), `BREVO_API_KEY` + `EMAIL_FROM` (password-reset emails; Render
+     free blocks SMTP), `MEETING_TIMEZONE` (defaults to `Asia/Kolkata`).
+   Every variable is explained in `backend/.env.example`.
 3. **FCM (push):** add the service-account JSON as a **Secret File** (Environment →
    Secret Files), then set `FCM_CREDENTIALS_PATH` to that file's mount path and
    `FCM_PROJECT_ID` to your project id. Leave both unset to run without push.
@@ -60,7 +68,8 @@ Render free web services sleep after ~15 min idle. Two options, both $0:
 
 ## How deploys work
 
-- On every push to the deploy branch, Render rebuilds the image.
+- On every push to the deploy branch (`main`), Render rebuilds the image. Merge only when CI is
+  green: Render does not wait for GitHub checks.
 - **Migrations** run from `backend/entrypoint.sh` (`alembic upgrade head`) on container
   startup, before uvicorn serves traffic. (Render's `preDeployCommand` is paid-tier
   only, so the free plan relies on the entrypoint.)

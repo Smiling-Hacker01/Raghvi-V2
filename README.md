@@ -1,429 +1,218 @@
 # Raghvi V2 — The AI Assistant
 
-Raghvi is a personal AI assistant: an Android-first companion backed by a Python/FastAPI service, built as a modular monolith with PostgreSQL as its primary datastore.
+Raghvi is a personal AI companion for Android, backed by a Python/FastAPI service. You talk to her
+by text or voice in Hindi, English or Hinglish. She remembers what matters, and she can act for you:
+set alarms, read and reply to mail, schedule meetings, draft WhatsApp messages and plan your day.
 
-**Vision**: Help users *think better, remember what matters, and accomplish meaningful work* through natural conversation, long-term memory, reasoning, and secure task execution.
-
----
-
-## Current Development Status
-
-| Milestone | Name | Status |
-|-----------|------|--------|
-| M0 | Repository & Development Foundation | ✅ Complete |
-| M1 | Identity & Secure API Foundation | ✅ Complete |
-| M2 | Chat, Memory & Tasks | ✅ Complete |
-| M3+ | Voice Synthesis & Subscriptions | ✅ Complete |
-
-**Completed Sprints**: 00 → 05 (6 sprints total)
-- Sprint 00: Foundation (Docker, FastAPI, Android scaffold, CI)
-- Sprint 01: Authentication (JWT, Argon2id, refresh rotation, revocation)
-- Sprint 02: Chat (multi-provider AI, failover, conversation history, Raghvi personality)
-- Sprint 03: Memory System (sensitivity detection, TF-IDF retrieval, auto-extraction, encryption)
-- Sprint 04: Tasks & Reminders (CRUD, priorities, due dates, auto-extraction, overdue alerts)
-- Sprint 05: Voice & Payments (4-provider voice chain, cloning, Stripe subscriptions, plan-gated features)
+**Vision**: help people *think better, remember what matters, and get meaningful work done* through
+natural conversation, long-term memory and safe actions that always ask before they happen.
 
 ---
 
-## Architecture (Current)
+## What Raghvi can do
 
-### Backend
-- **Runtime**: Python 3.13, FastAPI, SQLAlchemy (async), PostgreSQL 16, Alembic migrations
-- **Dependency Management**: `uv`
-- **Linting/Formatting**: Ruff
-- **Testing**: pytest + pytest-asyncio + pytest-cov (≥70% coverage enforced in CI)
-- **Local Orchestration**: Docker Compose
+| Area | What works today |
+|------|------------------|
+| **Conversation** | Text and live voice chat; replies stream as speech; Hindi numbers, times and dates read naturally |
+| **Understanding** | Gemini reads the recent conversation to work out what you want, with the built-in parsers as a fallback, so commands don't need fixed phrases |
+| **Memory** | Remembers facts from chat (with your approval for sensitive ones) and recalls them by meaning (pgvector) |
+| **Alarms & timers** | Set, list and dismiss through the phone's Clock app |
+| **Mail** | Reads your real inbox (Gmail over Google OAuth), answers questions about it, drafts replies |
+| **Calendar & meetings** | Shows your schedule; schedules, reschedules and cancels meetings with Google Meet links and invites |
+| **WhatsApp** | Reads incoming messages from notifications; drafts messages you send with one tap, including a meeting's real link |
+| **Today** | Daily briefing, tasks and reminders with push notifications |
+| **Honesty** | Asks for missing details, asks you to connect an account in Settings when needed, and never claims an action happened when it didn't |
 
-### AI Layer
-- **Providers**: 7 providers with automatic failover — OpenAI, Google Gemini, Groq, GitHub Models, OpenRouter, HuggingFace
-- **Pattern**: Adapter + Chain (primary → fallbacks, transparent to user)
-- **Personality**: Raghvi system prompt injected on every request
+Every action that changes something (a meeting, an email, a message) is shown as a card you confirm first.
 
-### Memory System
-- **Layers**: Working, Conversation, Episodic, Semantic, Project
-- **Sensitivity Classification**: PUBLIC (auto-approved), SENSITIVE (pending approval), CRITICAL (encrypted, never auto-approved)
-- **Retrieval**: TF-IDF semantic similarity (top-9 relevant memories per turn)
-- **Auto-Extraction**: LLM-based fact extraction from chat messages
+---
 
-### Voice System
-- **Providers**: ElevenLabs, Cartesia, Deepgram, Coqui XTTS (with failover)
-- **Features**: Speech synthesis, voice cloning, multilingual support
-- **Integration**: `/chat/send-with-voice` returns text + base64 audio
+## Architecture
 
-### Payments & Subscriptions
-- **Provider**: Stripe (checkout, portal, webhooks)
-- **Plans**: Free / Pro / Premium (voice quota, custom voice slots, daily message limits)
-- **Gating**: Voice features restricted by plan tier
+### Backend (`backend/`)
+- **Runtime**: Python 3.13, FastAPI, SQLAlchemy 2 (async), PostgreSQL 16 + pgvector, Alembic
+- **Tooling**: `uv`, Ruff, pytest (≥70% coverage enforced in CI)
+- **AI**: Gemini first, with an automatic fallback chain to any other provider whose key is set
+  (OpenRouter, Groq, GitHub Models, Hugging Face, OpenAI)
+- **Request understanding**: one structured Gemini call per turn (`services/request_understanding.py`,
+  `services/turn_requests.py`); its output is checked before anything runs, and the pattern parsers
+  take over if Gemini is unavailable
+- **Memory**: sensitivity rules, LLM extraction, Gemini embeddings (768-dim) in pgvector, encryption
+  for critical memories
+- **Voice**: provider chain (`edge_tts` needs no key; ElevenLabs, Cartesia, Deepgram, IndicF5,
+  Coqui XTTS optional); live voice replies stream over SSE
+- **Integrations**: Google OAuth per user for Gmail and Calendar, tokens encrypted in the database
+- **Background**: in-process APScheduler for reminders, briefings, subscription expiry, email sync and
+  a durable job queue; Firebase Cloud Messaging for push
+- **Payments**: adapter pattern for Stripe, Razorpay and Google Play Billing
 
-### Android Client
+### Android (`android/`)
 - **Stack**: Kotlin, Jetpack Compose, Material 3, Navigation Compose, Retrofit + OkHttp
-- **Auth**: Encrypted token storage (Android Keystore), biometric gating, auto-refresh on 401
-- **Screens**: Splash → Welcome → Login → Main (Chat, Memories, Tasks, Voices, Settings)
+- **Tabs**: Chat · Today · Memories · Settings
+- **Device actions**: Clock app intents for alarms and timers, WhatsApp drafts with contact lookup,
+  notification listener for incoming WhatsApp messages
+- **Auth**: encrypted token storage, biometric gate, automatic token refresh
 
 ---
 
-## Prerequisites
+## Getting started
 
+### Prerequisites
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- Git
-- [uv](https://docs.astral.sh/uv/getting-started/installation/) — for running backend tooling locally (Alembic, pytest, Ruff)
-- Android Studio (for Android development)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- Android Studio (for the app)
 
----
-
-## Getting Started
-
-### 1. Clone and Configure Environment
+### 1. Configure
 
 ```powershell
 git clone <repo-url>
 cd Raghvi-V2-The-AI-Assistant
-Copy-Item .env.example .env
-Copy-Item backend\.env.example backend\.env   # if present; otherwise create manually — see below
+Copy-Item backend\.env.example backend\.env
 ```
 
-**Root `.env`** (for Docker Compose):
-```env
-POSTGRES_USER=raghvi
-POSTGRES_PASSWORD=raghvi_dev_password
-POSTGRES_DB=raghvi
-```
+Open `backend/.env` and set at least `JWT_SECRET_KEY` and `GEMINI_API_KEY`. Every other key is
+optional and documented in [backend/.env.example](backend/.env.example); an empty key just turns that
+feature off. The root [.env.example](.env.example) only changes the Postgres credentials used by
+`compose.yaml`.
 
-**Backend `.env`** (for local tooling — points at host-mapped Postgres port):
-```env
-DATABASE_URL=postgresql+asyncpg://raghvi:raghvi_dev_password@localhost:5435/raghvi
-JWT_SECRET_KEY=your-secret-key
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=15
-REFRESH_TOKEN_EXPIRE_DAYS=30
-
-# AI Providers (at least one required for chat)
-AI_PROVIDER=gemini
-OPENAI_API_KEY=sk-...
-GEMINI_API_KEY=AIzaSy...
-GROQ_API_KEY=gsk_...
-OPENROUTER_API_KEY=sk-or-...
-HUGGINGFACE_API_KEY=hf_...
-GITHUB_TOKEN=ghp_...
-
-# Voice Providers (optional)
-ELEVENLABS_API_KEY=...
-CARTESIA_API_KEY=...
-DEEPGRAM_API_KEY=...
-
-# Payments (optional - for subscriptions)
-PAYMENT_PROVIDER=stripe
-STRIPE_API_KEY=sk_test_...
-STRIPE_PUBLISHABLE_KEY=pk_test_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-
-# AWS/S3 (for voice sample storage)
-AWS_ACCESS_KEY_ID=...
-AWS_SECRET_ACCESS_KEY=...
-S3_BUCKET=...
-S3_REGION=us-east-1
-```
-
-> **Port Note**: PostgreSQL maps to host port `5435` (not 5432) to avoid conflicts. Check `compose.yaml` if unsure.
-
-### 2. Start the Backend Stack
+### 2. Run the backend
 
 ```powershell
 docker compose up --build
 ```
 
-This starts `postgres` (port 5435) and `backend` (port 8000). Backend waits for Postgres healthcheck.
-
-### 3. Run Database Migrations
-
-```powershell
-cd backend
-uv run alembic upgrade head
-```
-
-### 4. Verify It's Working
+This starts Postgres with pgvector (host port `5435`) and the backend (port `8000`). The backend
+applies migrations on startup (`entrypoint.sh` runs `alembic upgrade head`).
 
 ```powershell
-curl http://127.0.0.1:8000/health
-curl http://127.0.0.1:8000/ready
+curl http://127.0.0.1:8000/health   # process is up
+curl http://127.0.0.1:8000/ready    # database is reachable
 ```
 
-Both should return `200 OK`. `/health` = process alive; `/ready` = DB reachable.
+### 3. Run the app
 
-### 5. Run Android App
-
-Open `android/` in Android Studio. Build and run on emulator/device. The app connects to `http://10.0.2.2:8000` (emulator alias for host localhost).
+Open `android/` in Android Studio and run it. The app talks to the URL in `BASE_URL`
+(`android/app/build.gradle.kts`); it points at the deployed backend by default, and commented lines
+show the emulator (`http://10.0.2.2:8000/`) and device options for local runs.
 
 ---
 
-## Common Commands
+## Common commands
 
 ```bash
-# Start backend stack (Postgres + FastAPI)
+# Backend stack
 docker compose up --build
-
-# Stop containers (keep data)
-docker compose down
-
-# Stop containers and wipe volumes (full reset)
-docker compose down -v
-
-# Tail logs
+docker compose down          # keep data
+docker compose down -v       # wipe the database
 docker compose logs -f backend
-docker compose logs -f postgres
 
-# Run backend tests locally
-cd backend
-uv run pytest -v
-
-# Run tests with coverage report
-uv run pytest --cov=app --cov-report=term-missing
-
-# Run linting
-uv run ruff check .
-
-# Run formatting
-uv run ruff format .
-
-# Run real LLM integration tests (requires API keys)
-RUN_LLM_INTEGRATION_TESTS=1 uv run pytest tests/integration/ -v
-```
-
----
-
-## Backend Local Development (without Docker)
-
-Useful for Alembic, tests, linting directly on host:
-
-```powershell
-cd backend
+# Backend checks (from backend/)
 uv sync
-docker compose up -d postgres      # still need Postgres running
 uv run alembic upgrade head
-uv run pytest -v
+uv run pytest
 uv run ruff check .
 uv run ruff format --check .
+
+# Tests against real models (needs keys in backend/.env)
+RUN_LLM_INTEGRATION_TESTS=1 uv run pytest tests/integration/ -v
+
+# Android (from android/)
+./gradlew testDebugUnitTest lintDebug assembleDebug
+# APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## API Reference
+## API overview
 
-### Authentication (`/auth`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/auth/signup` | Register user, returns access + refresh tokens |
-| POST | `/auth/login` | Login with username/email + password |
-| POST | `/auth/refresh` | Rotate refresh token, get new access token |
-| POST | `/auth/logout` | Revoke submitted refresh token |
-| POST | `/auth/revoke-all` | Revoke all refresh tokens for user |
-| GET | `/auth/me` | Get current user profile (requires Bearer token) |
+The full reference is in [docs/06-api/API.md](docs/06-api/API.md); the running server also serves
+OpenAPI docs at `/docs`.
 
-**Tokens**: Access = 10 min, Refresh = 14 days (hashed in DB, rotated on use)
-
-### Chat (`/chat`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/chat/send` | Send message, get AI response with memory context |
-| POST | `/chat/send-with-voice` | Send message, get AI response + base64 audio |
-| GET | `/chat/` | Get conversation metadata |
-| GET | `/chat/history` | Paginated message history (newest first) |
-
-**Features**: Multi-provider failover, memory retrieval (top-9), task context, Raghvi personality, friendly error responses
-
-### Memories (`/memories`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/memories` | Create memory (auto-approval based on sensitivity) |
-| GET | `/memories` | List approved memories |
-| GET | `/memories/pending` | List pending approval memories |
-| POST | `/memories/{id}/approve` | Approve/reject pending memory |
-| DELETE | `/memories/{id}` | Delete approved memory (soft delete) |
-| GET | `/memories/stats` | Memory counts (total, approved, pending, deleted) |
-
-**Sensitivity**: PUBLIC (auto-approved) → SENSITIVE (pending) → CRITICAL (encrypted, never auto-approved)
-
-### Tasks (`/tasks`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/tasks` | Create task (title, description, priority, due_date, tags) |
-| GET | `/tasks` | List tasks (filter: all/open/completed/overdue) |
-| PATCH | `/tasks/{id}` | Update task |
-| POST | `/tasks/{id}/complete` | Mark completed |
-| DELETE | `/tasks/{id}` | Soft delete |
-| GET | `/tasks/stats` | Task counts by status + overdue |
-
-**Auto-extraction**: Tasks extracted from chat messages via LLM
-
-### Voices (`/voices`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/voices` | List user's voices |
-| POST | `/voices/upload` | Upload voice sample (requires subscription) |
-| POST | `/voices/{id}/clone` | Clone voice via provider |
-| POST | `/voices/{id}/set-default` | Set default voice |
-| DELETE | `/voices/{id}` | Delete voice |
-| GET | `/voices/system` | List system voices |
-| POST | `/voices/synthesize` | Synthesize speech (text → audio) |
-
-### Subscriptions (`/subscriptions`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/subscriptions/plans` | List available plans |
-| GET | `/subscriptions/me` | Get current subscription |
-| POST | `/subscriptions/upgrade` | Create Stripe checkout session to upgrade plan |
-| POST | `/subscriptions/cancel` | Cancel subscription |
-| GET | `/subscriptions/stats` | Subscription stats + voice quota |
-
-### Webhooks (`/webhooks`)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/webhooks/stripe` | Stripe events (checkout, subscription, payment) |
-
-### Health
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Liveness probe |
-| GET | `/ready` | Readiness probe (DB connectivity) |
+| Prefix | Purpose |
+|--------|---------|
+| `/auth` | Sign up, login, refresh, logout, profile, password change and reset |
+| `/chat` | Send messages, live voice (`/live-gemini-voice`, `/live-gemini-voice/stream`), history |
+| `/actions` | Proposed actions and their confirmation |
+| `/memories` | Create, list, approve and delete memories |
+| `/tasks` | Tasks and their stats |
+| `/briefings` | Today's briefing and its preferences |
+| `/calendar`, `/meetings` | Calendar events, meeting notes |
+| `/communications` | Mail and WhatsApp items, draft replies, meeting scheduling |
+| `/connected-accounts` | Google connect (OAuth), sync |
+| `/devices` | Push notification device registration |
+| `/voices` | Voice settings, synthesis, cloning |
+| `/subscriptions`, `/webhooks/{provider}` | Plans, upgrades, Google Play verification, payment webhooks |
+| `/users` | Data export and account deletion |
+| `/creator` | Raghvi's creator story |
+| `/health`, `/ready`, `/metrics` | Liveness, readiness, Prometheus metrics |
 
 ---
 
-## Project Structure
+## Project structure
 
 ```
 Raghvi-V2-The-AI-Assistant/
 ├── backend/
 │   ├── app/
-│   │   ├── api/                    # FastAPI routes (auth, chat, memories, tasks, voices, subscriptions, webhooks, health, ready)
-│   │   ├── core/                   # Settings, config
-│   │   ├── db/                     # Async engine, session, base model
-│   │   ├── middleware/             # JWT auth middleware
-│   │   ├── models/                 # SQLAlchemy models (User, Conversation, Message, Memory, Task, Reminder, Subscription, Voice, Creator)
-│   │   ├── schemas/                # Pydantic request/response schemas
-│   │   ├── security/               # JWT, Argon2id password hashing
-│   │   └── services/
-│   │       ├── ai/                 # Multi-provider chain (client, chain, adapters, prompt, registry)
-│   │       ├── memory/             # Memory service, retrieval (TF-IDF), extractor, encryption, rules
-│   │       ├── voice/              # Voice service, providers (ElevenLabs, Cartesia, Deepgram, Coqui), adapter builder
-│   │       ├── storage/            # S3 service for voice samples
-│   │       ├── chat.py             # Chat business logic
-│   │       ├── task_service.py     # Task CRUD, stats
-│   │       ├── task_extractor.py   # LLM-based task extraction from chat
-│   │       ├── reminder_service.py # Reminder creation, due-date alerts
-│   │       ├── subscription_service.py # Plans, subscriptions, Stripe
-│   │       └── creator_seed.py     # Singleton creator profile
-│   ├── alembic/                    # Database migrations (9 migrations)
-│   ├── tests/                      # Unit + integration tests (~70% coverage)
-│   ├── Dockerfile
-│   ├── pyproject.toml
-│   └── alembic.ini
-├── android/
-│   └── app/src/main/java/com/raghvi/assistant/
-│       ├── network/                # Retrofit API, AuthInterceptor, TokenManager, BiometricManager
-│       ├── ui/                     # Compose screens (Login, Chat, Memories, Tasks, Voices, Settings)
-│       ├── navigation/             # NavGraph
-│       └── theme/                  # Material 3 theming
-├── docs/
-│   ├── architecture/               # Architecture docs (to be created)
-│   ├── api/                        # API reference (to be created)
-│   ├── deployment/                 # Deployment guide (to be created)
-│   ├── operations/                 # Operations guide (to be created)
-│   ├── 00-projects/                # Vision, constitution, north star
-│   ├── 01-products/                # User research, MVP definition
-│   ├── 02-architecture/            # Architecture principles
-│   ├── 03-decisions/               # ADRs (14 decisions)
-│   ├── 04-implementations/         # Delivery plans
-│   └── 05-sprints/                 # Sprint 00-05 documentation
-├── infrastructure/                 # Reserved for future IaC
-├── compose.yaml                    # Docker Compose (postgres + backend)
-├── .env.example
-└── README.md
+│   │   ├── api/            # FastAPI routers
+│   │   ├── core/           # Settings (config.py), logging
+│   │   ├── db/             # Engine, sessions, base model
+│   │   ├── models/         # SQLAlchemy models
+│   │   ├── payments/       # Payment provider adapters
+│   │   ├── schemas/        # Pydantic schemas
+│   │   ├── security/       # JWT, password hashing
+│   │   └── services/       # Chat, understanding, AI chain, memory, voice, mail, calendar,
+│   │                       # WhatsApp, device commands, scheduler, push
+│   ├── alembic/            # Migrations
+│   ├── tests/              # Unit tests; tests/integration/ for real-model tests
+│   ├── .env.example
+│   └── Dockerfile
+├── android/app/src/main/java/com/raghvi/assistant/
+│   ├── actions/            # Clock, WhatsApp, contact lookup
+│   ├── network/            # API client, auth, live voice stream
+│   ├── notifications/      # FCM, WhatsApp notification capture
+│   ├── voice/              # Playback, speech input, on-device TTS
+│   └── ui/                 # Compose screens (chat, today, memories, settings, ...)
+├── docs/                   # Product, architecture, ADRs, API, deployment, operations
+├── compose.yaml            # Local Postgres + backend
+└── render.yaml             # Render blueprint for the hosted backend
 ```
 
 ---
 
-## CI/CD Pipeline
+## CI/CD
 
-**GitHub Actions** (`.github/workflows/backend-ci.yml`) — strict, hard-gate:
+- **Backend CI** (`.github/workflows/backend-ci.yml`): Ruff lint and format; tests on PostgreSQL with
+  Alembic migrations and ≥70% coverage; Docker build and start; Gitleaks secret scan; Bandit and
+  pip-audit.
+- **Android CI** (`.github/workflows/android-ci.yml`): build and unit tests.
+- **Deploy**: Render auto-deploys `main` (see [docs/07-deployment/RENDER.md](docs/07-deployment/RENDER.md));
+  `keep-warm.yml` pings the free instance so it doesn't sleep.
 
-1. **Lint & Format** — Ruff lint + format check (blocking)
-2. **Tests** — PostgreSQL service, Alembic migrations, pytest with ≥70% coverage (blocking)
-3. **Docker Build** — Backend image builds and starts successfully (blocking)
-4. **Secret Scan** — Gitleaks scan on full history (blocking)
-
-No `continue-on-error` steps. PR cannot merge if any check fails.
-
----
-
-## Technology Stack Summary
-
-| Layer | Technology |
-|-------|------------|
-| Backend Runtime | Python 3.13, FastAPI |
-| Database | PostgreSQL 16, SQLAlchemy 2.0 (async), Alembic |
-| AI Providers | OpenAI, Gemini, Groq, GitHub Models, OpenRouter, HuggingFace |
-| Voice Providers | ElevenLabs, Cartesia, Deepgram, Coqui XTTS |
-| Payments | Stripe (checkout, portal, webhooks) |
-| Storage | AWS S3 (voice samples) |
-| Auth | JWT (HS256), Argon2id, refresh token rotation |
-| Android | Kotlin, Jetpack Compose, Retrofit, OkHttp, AndroidX Security Crypto |
-| CI/CD | GitHub Actions, Docker |
-| Local Dev | Docker Compose, uv |
+All checks must pass before a pull request can merge.
 
 ---
 
-## Current Limitations & Known Gaps
+## Known limits
 
-- **Single conversation per user** (MVP design — one conversation per user)
-- **Payment logic** — subscriptions are fully integrated with Stripe (checkout sessions and webhooks) using an adapter pattern.
-- **Voice cloning** — `/voices/{id}/clone` endpoint stubbed, returns pending status
-- **Android screens** — Memories, Tasks, Voices, Settings screens are scaffolded; full UI implementation in progress
-- **No web client** — Android-only for MVP
-- **No iOS** — out of scope for MVP
-- **Memory embeddings** — TF-IDF only; pgvector/semantic search deferred
-- **Background jobs** — No scheduler/worker yet (reminders, subscription expiry run on-demand or manual)
-
----
-
-## Roadmap (Upcoming)
-
-| Priority | Feature |
-|----------|---------|
-| P0 | Complete Android UI for Memories, Tasks, Voices, Settings |
-| P0 | Implement voice cloning with ElevenLabs |
-| P1 | Add pgvector for embedding-based memory retrieval |
-| P1 | Background job scheduler (APScheduler or Celery) for reminders, subscription expiry |
-| P1 | Proactive daily briefing (opt-in) |
-| P2 | Android device actions (open app, draft SMS, navigation) |
-| P2 | Conversation search/filtering |
-| P2 | Data export (GDPR-compliant) |
-| P3 | Web client (React/Next.js) |
-| P3 | Multi-device sync |
+- Android only; no web or iOS client.
+- One conversation per user.
+- Raghvi can't place calls or write a new email yet (she can reply to one); she says so instead
+  of pretending.
+- WhatsApp messages are read only from notifications that arrive on the phone while notification
+  access is on.
+- On a free Gemini key, heavy use can hit the daily quota; request understanding then falls back to
+  the pattern parsers.
+- The wake word ("Hey Raghvi") is on hold (draft PR #96).
 
 ---
 
 ## Documentation
 
-| Document | Description |
-|----------|-------------|
-| `docs/00-projects/north-star.md` | Vision, mission, product identity |
-| `docs/00-projects/product-brief.md` | Executive summary, MVP scope, success metrics |
-| `docs/04-implementations/mvp-delivery-plan.md` | Milestone roadmap (M0–M8) |
-| `docs/05-sprints/` | Sprint 00–05 detailed plans |
-| `docs/03-decisions/` | 14 ADRs (memory, AI orchestration, auth, data storage, voice, deployment, etc.) |
+Start at [docs/README.md](docs/README.md) for the full index.
 
 ---
 
 ## License
 
-Proprietary — Portfolio project by Vishal Singh Kushwaha.
-
----
-
-## Notes
-
-- Line endings normalized to LF via `.gitattributes` — on Windows, check `git config core.autocrlf` if Ruff complains
-- `alembic/versions/` excluded from Ruff checks (auto-generated migrations)
-- `AI_PROVIDER` env var controls primary LLM; multiple keys enable automatic failover
-- If no AI keys configured, backend starts but `/chat/send` returns friendly configuration error
-- Creator profile (Vishal Singh Kushwaha) auto-seeded on every startup as singleton `id="1"`
+Proprietary — portfolio project by Vishal Singh Kushwaha.
