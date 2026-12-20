@@ -42,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +60,9 @@ import com.raghvi.assistant.network.BriefingPreferences
 import com.raghvi.assistant.network.VoiceSettings
 import com.raghvi.assistant.network.friendlyError
 import androidx.core.content.ContextCompat
-import com.raghvi.assistant.voice.RaghviVoiceDaemonService
+import com.raghvi.assistant.voice.wake.WakeSession
+import com.raghvi.assistant.voice.wake.WakeWord
+import com.raghvi.assistant.voice.wake.WakeWordSetup
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -96,13 +99,18 @@ fun PrivacyScreen(
         ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    // "Hey Raghvi" is a setting of this phone (it listens here), stored locally; the live state
+    // comes from the listening service.
+    var wakeEnabled by remember { mutableStateOf(WakeWord.isEnabled(context)) }
+    val wakeState by WakeWord.state.collectAsState()
+    val wakeSetup = remember { WakeWord.setup(context) }
+
     fun startVoiceDaemon() {
-        try {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, RaghviVoiceDaemonService::class.java)
-            )
-        } catch (_: Exception) {}
+        WakeWord.setEnabled(context, true)
+        wakeEnabled = true
+        statusMessage = WakeWord.startIfEnabled(context)
+            ?.let { "\"Hey Raghvi\" couldn't start: $it." }
+            ?: "\"Hey Raghvi\" is on."
     }
 
     // Requested when the user enables wake-phrase without mic permission yet.
@@ -111,10 +119,10 @@ fun PrivacyScreen(
     ) { granted ->
         if (granted) {
             startVoiceDaemon()
-            statusMessage = "Wake phrase activation enabled (listening in background)"
         } else {
-            voiceSettings = voiceSettings.copy(voice_activation_enabled = false)
-            statusMessage = "Microphone permission is needed for wake-phrase listening."
+            WakeWord.setEnabled(context, false)
+            wakeEnabled = false
+            statusMessage = "Microphone permission is needed for \"Hey Raghvi\"."
         }
     }
 
@@ -169,11 +177,6 @@ fun PrivacyScreen(
         try {
             val vs = ApiClient.authApi.getVoiceSettings()
             voiceSettings = vs
-            // Only resume background listening if the user has actually granted the mic
-            // permission; otherwise starting a microphone foreground service would crash.
-            if (vs.voice_activation_enabled && hasMicPermission()) {
-                startVoiceDaemon()
-            }
         } catch (_: Exception) {}
     }
 
@@ -417,11 +420,24 @@ fun PrivacyScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Wake Phrase Activation")
-                            Text("Listen for 'Hey Raghvi' / 'Aur Raghvi'", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("\"Hey Raghvi\"")
+                            Text(
+                                "Say it with the app closed. Listens on this phone only and doesn't pause your music.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val wakeStatus = when {
+                                wakeSetup is WakeWordSetup.Missing -> "Not available yet: ${wakeSetup.reason}."
+                                wakeEnabled -> WakeSession.describe(wakeState)
+                                else -> null
+                            }
+                            wakeStatus?.let {
+                                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         Switch(
-                            checked = voiceSettings.voice_activation_enabled,
+                            checked = wakeEnabled,
+                            enabled = wakeSetup is WakeWordSetup.Ready,
                             onCheckedChange = { checked ->
                                 val updated = voiceSettings.copy(voice_activation_enabled = checked)
                                 voiceSettings = updated
@@ -430,17 +446,14 @@ fun PrivacyScreen(
                                     // runtime. Request it first; start only once granted.
                                     if (hasMicPermission()) {
                                         startVoiceDaemon()
-                                        statusMessage = "Wake phrase activation enabled (listening in background)"
                                     } else {
                                         micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                                     }
                                 } else {
-                                    try {
-                                        context.stopService(
-                                            Intent(context, RaghviVoiceDaemonService::class.java)
-                                        )
-                                    } catch (_: Exception) {}
-                                    statusMessage = "Wake phrase disabled"
+                                    WakeWord.setEnabled(context, false)
+                                    wakeEnabled = false
+                                    WakeWord.stop(context)
+                                    statusMessage = "\"Hey Raghvi\" is off."
                                 }
                                 scope.launch {
                                     try {

@@ -1,3 +1,14 @@
+import java.util.Properties
+
+// Machine-local settings (never committed). The Picovoice AccessKey for the "Hey Raghvi" wake
+// word comes from local.properties (picovoice.accessKey=...) or the PICOVOICE_ACCESS_KEY
+// environment variable. Without it the app builds fine and says wake word isn't set up.
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val picovoiceAccessKey: String =
+    (localProperties.getProperty("picovoice.accessKey") ?: System.getenv("PICOVOICE_ACCESS_KEY") ?: "").trim()
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -17,6 +28,7 @@ android {
         // buildConfigField("String", "BASE_URL", "\"http://127.0.0.1:8000/\"")
         // buildConfigField("String", "BASE_URL", "\"https://landfill-citizen-large.ngrok-free.dev/\"")
         buildConfigField("String", "BASE_URL", "\"https://raghvi-backend.onrender.com/\"")
+        buildConfigField("String", "PICOVOICE_ACCESS_KEY", "\"$picovoiceAccessKey\"")
     }
     buildTypes {
         release {
@@ -56,6 +68,7 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    implementation(libs.porcupine.android)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.androidx.junit)
