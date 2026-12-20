@@ -52,6 +52,8 @@ def event_loop():
 
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# Static data, not a service: tiktoken downloads its encoding file once and caches it.
+_ALLOWED_DATA_HOSTS = {"openaipublic.blob.core.windows.net"}
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -68,7 +70,7 @@ def _no_outside_network():
 
     def guarded(host, *args, **kwargs):
         name = host.decode() if isinstance(host, bytes) else host
-        if name is not None and name not in _LOCAL_HOSTS:
+        if name is not None and name not in _LOCAL_HOSTS | _ALLOWED_DATA_HOSTS:
             raise OSError(f"Tests may not reach outside hosts (tried {name!r}); stub the call.")
         return real_getaddrinfo(host, *args, **kwargs)
 
