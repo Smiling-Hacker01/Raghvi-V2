@@ -164,8 +164,10 @@ async def refresh_inbox(user_id: str, session: AsyncSession) -> bool:
             )
         )
     ).all()
+    if not synced:
+        return True  # no active email account: nothing to sync, the stored mail is all
     now = datetime.now(UTC).replace(tzinfo=None)
-    if synced and all(s is not None and now - s < FRESH_FOR for s in synced):
+    if all(s is not None and now - s < FRESH_FOR for s in synced):
         return True
 
     async def _sync() -> bool:

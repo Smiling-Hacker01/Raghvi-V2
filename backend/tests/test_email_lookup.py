@@ -172,6 +172,13 @@ async def test_freshly_synced_inbox_is_not_synced_again(test_session, user, sepa
     sync.assert_not_awaited()
 
 
+async def test_no_active_account_means_nothing_to_sync(test_session, user, separate_session):
+    sync = AsyncMock()
+    with patch.object(ConnectedAccountService, "sync_all_accounts", new=sync):
+        assert await refresh_inbox(str(user.id), test_session) is True
+    sync.assert_not_awaited()
+
+
 async def test_stale_inbox_is_synced_first(test_session, user, separate_session):
     test_session.add(_account(str(user.id), timedelta(minutes=30)))
     await test_session.commit()
