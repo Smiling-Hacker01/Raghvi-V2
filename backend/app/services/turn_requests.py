@@ -156,11 +156,21 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     from app.services.communication_service import CommunicationService
     from app.services.device_commands import parse_device_command
     from app.services.memory.commands import parse_memory_command
-    from app.services.whatsapp_commands import parse_whatsapp_command
+    from app.services.whatsapp_commands import WhatsAppCommand, parse_whatsapp_command
 
     memory = parse_memory_command(message)
     # A short answer to Raghvi's question ("subah", "kal 4 baje") completes the request.
     text = await command_text_for(message, user_id, session)
+    link = parse_meeting_link_request(text)
+    if link:
+        if not link.contact:
+            ask = WhatsAppCommand(
+                kind="needs_detail",
+                question="The user wants to share a meeting link on WhatsApp but did not say "
+                "with whom. Ask who it should go to.",
+            )
+            return TurnRequest("whatsapp", ask, None, "parsers", memory)
+        return TurnRequest("meeting_link", link, FINDING_LINK, "parsers", memory)
     device = parse_device_command(text)
     if device:
         return TurnRequest("device", device, None, "parsers", memory)
@@ -176,6 +186,44 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     if memory:
         return TurnRequest("memory", memory, None, "parsers")
     return TurnRequest(understood_by="parsers")
+
+
+_LINK_SHARE = re.compile(r"\blinks?\b", re.IGNORECASE)
+_LINK_MEETING = re.compile(r"\b(?:meeting|meet|call|event)\b", re.IGNORECASE)
+_LINK_SEND = re.compile(
+    r"\b(?:whatsapp|wa|send|share|forward|bhej\w*|bhejo|de\s*do|dedo)\b", re.IGNORECASE
+)
+_LINK_TO = re.compile(
+    r"\b([A-Za-z][\w.]*)\s+(?:ko|ke\s+paas)\b|\b(?:to|with)\s+([A-Z][\w.]*)|"
+    r"\b(?:send|share|forward|whatsapp)\s+([A-Z][\w.]*)\s+(?:the|a|my)\b",
+)
+_LINK_HINT = re.compile(
+    r"\b([A-Za-z][\w.]*)\s+(?:wali|wala|vali|vala|waali|waala)\s+(?:meeting|call|event)\b|"
+    r"\b(?:meeting|call|event)\s+(?:with|about|for)\s+([A-Za-z][\w.]*)",
+    re.IGNORECASE,
+)
+_NOT_A_CONTACT = {"usko", "unko", "mujhe", "me", "him", "her", "them", "it", "link", "meeting"}
+
+
+def parse_meeting_link_request(text: str) -> MeetingLinkRequest | None:
+    """\"Send the link of the meeting I just scheduled to Aadarsh on WhatsApp\" as a
+    MeetingLinkRequest (contact may be empty), for when Gemini can't be asked. A request to
+    schedule a new meeting is left to the meeting flow."""
+    from app.services.whatsapp_commands import _MEETING_REQUEST
+
+    if not (
+        _LINK_SHARE.search(text) and _LINK_MEETING.search(text) and _LINK_SEND.search(text)
+    ) or _MEETING_REQUEST.search(text):
+        return None
+    hint_match = _LINK_HINT.search(text)
+    hint = next((g for g in hint_match.groups() if g), None) if hint_match else None
+    contact = None
+    for match in _LINK_TO.finditer(text):
+        name = next(g for g in match.groups() if g)
+        if name.lower() not in _NOT_A_CONTACT and name != hint:
+            contact = name[0].upper() + name[1:]
+            break
+    return MeetingLinkRequest(contact or "", None, hint)
 
 
 def _comm_status(intent: dict[str, Any]) -> str | None:
