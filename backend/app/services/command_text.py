@@ -256,6 +256,33 @@ def follow_up_text(previous_user_message: str | None, reply: str) -> str | None:
     return pending_request_text([previous_user_message], reply)
 
 
+_SAY_LEAD = re.compile(
+    r"^(?:(?:haan|han|hn|ok|okay|yes)[\s,]+)?(?:(?:bol|keh|kah|likh|bata)\s*do|tell\s+(?:him|her|them)|"
+    r"say|message\s+(?:hai|ye|yeh|is)|likho)\s*(?:ki|ke|that)?[\s:,-]*",
+    re.IGNORECASE,
+)
+_MAX_MESSAGE_WORDS = 60
+
+
+def whatsapp_message_answer(previous_user_message: str | None, reply: str) -> str | None:
+    """ "Rahul ko whatsapp karo" then "bol do ki main late hoon": the request with the
+    user's words for the message, so the draft holds exactly what they said."""
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    words = (reply or "").strip()
+    if not previous_user_message or not words or words.endswith("?"):
+        return None
+    if len(words.split()) > _MAX_MESSAGE_WORDS:
+        return None
+    asked = parse_whatsapp_command(previous_user_message)
+    if asked is None or asked.kind != "needs_detail" or not asked.contact:
+        return None
+    words = _SAY_LEAD.sub("", words).strip(" \"'“”")
+    if len(words) < 2:
+        return None
+    return f"{previous_user_message.strip()} ki {words}"
+
+
 def _is_command(text: str) -> bool:
     from app.services.calendar_commands import parse_calendar_command
     from app.services.communication_service import CommunicationService
@@ -303,6 +330,9 @@ async def command_text_for(message: str, user_id: str, session: AsyncSession) ->
     pending = pending_request_text(earlier, message)
     if pending:
         return pending
+    whatsapp = whatsapp_message_answer(earlier[0] if earlier else None, message)
+    if whatsapp:
+        return whatsapp
     from app.services.email_lookup import email_question_before, is_short_follow_up
 
     # "Kis company se aayi?" right after "koi nayi mail hai?": look at the inbox again,

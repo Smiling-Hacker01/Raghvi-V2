@@ -463,3 +463,119 @@ async def test_what_raghvi_cant_do_is_said_honestly(test_session, user):
     out = await carry_out(req, "mummy ko call karo", str(user.id), test_session, "UTC")
     assert out.action is None
     assert "call Mummy" in out.context and "Never say it is done" in out.context
+
+
+# ── When Gemini can't be asked, the parsers cover the same requests ──────────
+
+
+@pytest.mark.parametrize(
+    "text,time",
+    [
+        ("kal subah saade chhe baje ka alarm laga do", {"hour": 6, "minute": 30}),
+        ("paune aath baje shaam ko alarm", {"hour": 19, "minute": 45}),
+        ("seven am alarm", {"hour": 7, "minute": 0}),
+    ],
+)
+def test_clock_times_said_in_words(text, time):
+    from app.services.device_commands import parse_device_command
+
+    command = parse_device_command(text)
+    assert command.kind == "set_alarm" and command.parameters == time
+
+
+def test_hour_in_words_without_morning_or_evening_is_asked():
+    from app.services.device_commands import parse_device_command
+
+    assert parse_device_command("saat baje ka alarm laga do").kind == "needs_detail"
+    # "do" is "two" only next to a clock word: "laga do" stays a request word.
+    assert parse_device_command("do minute ka timer laga do").parameters == {"seconds": 120}
+
+
+@pytest.mark.parametrize(
+    "text,contact,hint",
+    [
+        (
+            "abhi jo meeting schedule ki hai uska link whatsapp par Aadarsh ko bhej do",
+            "Aadarsh",
+            None,
+        ),
+        ("send the link of the meeting I just scheduled to Rahul on whatsapp", "Rahul", None),
+        ("Priya wali meeting ka link Aadarsh ko bhej do", "Aadarsh", "Priya"),
+        ("meeting ka link bhej do", "", None),
+    ],
+)
+def test_meeting_link_request_without_gemini(text, contact, hint):
+    from app.services.turn_requests import parse_meeting_link_request
+
+    req = parse_meeting_link_request(text)
+    assert (req.contact, req.hint) == (contact, hint)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schedule a meeting with Rahul and whatsapp him the link",
+        "ye link dekho",
+        "Rahul ko call karo",
+    ],
+)
+def test_not_a_meeting_link_request(text):
+    from app.services.turn_requests import parse_meeting_link_request
+
+    assert parse_meeting_link_request(text) is None
+
+
+async def test_meeting_link_without_gemini_drafts_the_real_link(
+    test_session, user, monkeypatch, no_google
+):
+    monkeypatch.setattr(understanding, "understand_request", AsyncMock(return_value=None))
+    uid = str(user.id)
+    test_session.add(
+        _meeting(uid, "Budget sync", "https://meet.google.com/bbb", timedelta(minutes=5))
+    )
+    await test_session.commit()
+    msg = "abhi jo meeting schedule ki hai uska link whatsapp par Aadarsh ko bhej do"
+    turn = await understand_turn(msg, uid, test_session, "UTC")
+    assert turn.kind == "meeting_link" and turn.status == FINDING_LINK
+    out = await carry_out(turn, msg, uid, test_session, "UTC")
+    assert out.action["parameters"]["contact"] == "Aadarsh"
+    assert "https://meet.google.com/bbb" in out.action["parameters"]["message"]
+
+    asked = await understand_turn("meeting ka link bhej do", uid, test_session, "UTC")
+    assert asked.kind == "whatsapp" and asked.payload.kind == "needs_detail"
+
+
+@pytest.mark.parametrize(
+    "reply,message",
+    [
+        ("bol do ki main 10 minute late hoon", "Main 10 minute late hoon"),
+        ("I'm running late, sorry", "I'm running late, sorry"),
+    ],
+)
+def test_the_message_given_after_raghvi_asks(reply, message):
+    from app.services.command_text import whatsapp_message_answer
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    text = whatsapp_message_answer("Rahul ko whatsapp karo", reply)
+    command = parse_whatsapp_command(text)
+    assert (command.kind, command.contact, command.message) == ("send", "Rahul", message)
+
+
+def test_a_question_or_another_topic_is_not_the_message():
+    from app.services.command_text import whatsapp_message_answer
+
+    assert whatsapp_message_answer("Rahul ko whatsapp karo", "kya time hua?") is None
+    assert whatsapp_message_answer("kya haal hai", "main late hoon") is None
+    assert whatsapp_message_answer("Rahul ko whatsapp karo ki aa raha hoon", "ok") is None
+    assert whatsapp_message_answer(None, "main late hoon") is None
+
+
+async def test_whatsapp_follow_up_without_gemini(test_session, user, monkeypatch):
+    monkeypatch.setattr(understanding, "understand_request", AsyncMock(return_value=None))
+    await _say(test_session, user, "user", "Rahul ko whatsapp karo", timedelta(minutes=1))
+    await _say(test_session, user, "assistant", "Kya bhejna hai?", timedelta(seconds=50))
+    turn = await understand_turn(
+        "bol do ki main 10 minute late hoon", str(user.id), test_session, "UTC"
+    )
+    assert turn.kind == "whatsapp" and turn.payload.kind == "send"
+    assert turn.payload.message == "Main 10 minute late hoon"

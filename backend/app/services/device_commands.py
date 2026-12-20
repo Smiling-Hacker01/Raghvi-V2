@@ -296,9 +296,34 @@ def _apply_period(hour: int, text: str) -> int | None:
     return None
 
 
+_HOUR_WORDS = {
+    "ek": 1, "one": 1, "do": 2, "two": 2, "teen": 3, "three": 3, "char": 4, "chaar": 4,
+    "four": 4, "paanch": 5, "panch": 5, "five": 5, "chhe": 6, "chhah": 6, "chah": 6,
+    "che": 6, "chhey": 6, "six": 6, "saat": 7, "seven": 7, "aath": 8, "aatth": 8,
+    "eight": 8, "nau": 9, "nine": 9, "das": 10, "dus": 10, "ten": 10, "gyarah": 11,
+    "gyaarah": 11, "eleven": 11, "barah": 12, "baarah": 12, "twelve": 12,
+}  # fmt: skip
+_HOUR_WORD = "|".join(sorted(_HOUR_WORDS, key=len, reverse=True))
+
+
+def _hour_words_to_digits(t: str) -> str:
+    """ "saade chhe baje" -> "saade 6 baje", "seven am" -> "7 am". Only next to a clock
+    word, so "laga do" or "do minute" are left alone."""
+    t = re.sub(
+        rf"\b(saade|sadhe|saadhe|sava|sawa|paune|pone)\s+({_HOUR_WORD})\b",
+        lambda m: f"{m.group(1)} {_HOUR_WORDS[m.group(2)]}",
+        t,
+    )
+    return re.sub(
+        rf"\b({_HOUR_WORD})\s+(?=(?:baje|bje|a\.?m\.?|p\.?m\.?|o'?clock)(?!\w))",
+        lambda m: f"{_HOUR_WORDS[m.group(1)]} ",
+        t,
+    )
+
+
 def parse_clock_time(text: str) -> _ClockTime | None:
     """Find a wall-clock time. Returns None when no time is mentioned."""
-    t = text.lower()
+    t = _hour_words_to_digits(text.lower())
     hour: int | None = None
     minute = 0
     explicit_24h = False
