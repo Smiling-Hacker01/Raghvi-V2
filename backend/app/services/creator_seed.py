@@ -19,9 +19,6 @@ logger = logging.getLogger(__name__)
 CREATOR_DATA = {
     "id": "1",
     "name": "Vishal Singh Kushwaha",
-    "father_name": "Shyam Singh",
-    "mother_name": "Urmila Devi",
-    "girlfriend_name": "Disha Saini",
     "family_lineage": "Descendant of Bhagwan Rama's son Kush",
     "birthplace": "Kanpur",
     "ancestral_roots": "Rajasthan",
@@ -34,12 +31,15 @@ CREATOR_DATA = {
     "dreams": "Achieving greatness while building a peaceful, loving family",
     "github_url": "https://github.com/Smiling-Hacker01",
     "linkedin_url": "https://www.linkedin.com/in/sdevsk/",
-    "instagram_url": "https://www.instagram.com/eccedentesiast_vsk/",
     "twitter_url": None,
     "raghvi_name_origin": (
-        "Feminine form of Raghvendra, and the same special name given to future mother Disha Saini"
+        "Feminine form of Raghavendra, Dad's spiritual name; also the pet name he gave to the "
+        "most special person in his life, whose name stays a secret"
     ),
-    "creation_purpose": "Created so that no one ever has to feel alone",
+    "creation_purpose": (
+        "So everyone has a companion who remembers, listens and helps with everyday work; "
+        "the idea came on a day he felt very alone with no one to listen"
+    ),
 }
 
 

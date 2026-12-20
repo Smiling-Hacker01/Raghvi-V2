@@ -41,9 +41,6 @@ async def get_creator_profile(
 
         return CreatorProfileResponse(
             name=profile.name,
-            father_name=profile.father_name,
-            mother_name=profile.mother_name,
-            girlfriend_name=profile.girlfriend_name,
             birthplace=profile.birthplace,
             hometown=profile.hometown,
             education_background=profile.education_background,
@@ -53,7 +50,6 @@ async def get_creator_profile(
             dreams=profile.dreams,
             linkedin_url=profile.linkedin_url,
             github_url=profile.github_url,
-            instagram_url=profile.instagram_url,
         )
 
     except Exception as e:
@@ -78,13 +74,9 @@ async def generate_creator_story(
     try:
         generator = get_story_generator()
 
-        # Get recent user messages for tone analysis
-        # (In a real app, you'd fetch from chat history)
-        user_messages = [request.user_tone or ""]
-
-        # Generate story
+        # user_tone is a style hint, not a question: tell the default story.
         story = await generator.generate_story(
-            user_messages=user_messages,
+            user_messages=None,
             user_name=current_user.name,
             session=session,
         )

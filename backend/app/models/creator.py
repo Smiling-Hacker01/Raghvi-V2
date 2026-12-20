@@ -15,12 +15,10 @@ class CreatorProfile(Base):
 
     # Personal Information
     name = Column(String(100), nullable=False)  # Vishal Singh Kushwaha
-    father_name = Column(String(100), nullable=False)  # Shyam Singh
-    mother_name = Column(String(100), nullable=False)  # Urmila Devi
-    girlfriend_name = Column(String(100), nullable=False)  # Disha Saini (Raghvi's mother-to-be)
+    # Family names are deliberately not stored: Raghvi never shares them.
 
     # Background
-    family_lineage = Column(Text, nullable=True)  # Kshatriya, descendant of Kush
+    family_lineage = Column(Text, nullable=True)  # descendant of Bhagwan Rama's son Kush
     birthplace = Column(String(100), nullable=False)  # Kanpur
     ancestral_roots = Column(String(100), nullable=False)  # Rajasthan
     hometown = Column(String(100), nullable=False)  # Ghaziabad
@@ -38,7 +36,6 @@ class CreatorProfile(Base):
     # Social Media
     linkedin_url = Column(String(500), nullable=True)
     github_url = Column(String(500), nullable=True)
-    instagram_url = Column(String(500), nullable=True)
     twitter_url = Column(String(500), nullable=True)
 
     # Raghvi's Story
