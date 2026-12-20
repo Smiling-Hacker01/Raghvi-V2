@@ -20,122 +20,64 @@ data class AudioPlaybackState(
     val errorMessage: String? = null
 )
 
+/**
+ * Plays Raghvi's voice replies. All work runs on the main thread, so the SSE coroutine and
+ * MediaPlayer callbacks never race.
+ *
+ * Every playback's `onFinished` runs exactly once, however it ends: finished, failed,
+ * stopped, or replaced by another playback. Callers waiting on it are never left hanging.
+ */
 object AudioPlayer {
     private const val TAG = "RaghviAudioPlayer"
     private var mediaPlayer: MediaPlayer? = null
     private var currentTempFile: File? = null
-    private var onCompletionCallback: (() -> Unit)? = null
+    private var appContext: Context? = null
 
-    // Main-thread handler serializes all queue + MediaPlayer operations so the
-    // SSE-collecting coroutine and MediaPlayer callbacks never race.
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Sequential playback queue (used for live streaming and for replaying a
-    // streamed message's sentences one after another, gaplessly).
+    // The onFinished of whatever is playing now (single clip or queue).
+    private val finished = PlaybackCallback()
+
+    // Sequential playback queue (live streaming, and replaying a streamed message).
     private val queue = ArrayDeque<ByteArray>()
     private var queueActive = false
     private var queuePlaying = false
-    private var queueMessageId: String? = null
-    private var queueContext: Context? = null
-    private var queueOnFinished: (() -> Unit)? = null
 
     private val _playbackState = MutableStateFlow(AudioPlaybackState())
     val playbackState: StateFlow<AudioPlaybackState> = _playbackState.asStateFlow()
 
-    /**
-     * Decodes Base64 audio string, caches it locally, and streams playback.
-     */
+    /** Decodes a Base64 clip, caches it and plays it. */
     fun playBase64(
         context: Context,
         messageId: String,
         base64Audio: String,
         onFinished: () -> Unit = {}
     ) {
-        stop()
-
-        try {
-            val audioBytes = Base64.decode(base64Audio, Base64.DEFAULT)
-            if (audioBytes == null || audioBytes.isEmpty()) {
-                _playbackState.update {
-                    it.copy(isPlaying = false, errorMessage = "Empty audio payload")
-                }
-                return
+        mainHandler.post {
+            stopInternal()
+            appContext = context.applicationContext
+            finished.track(onFinished)
+            val bytes = runCatching { Base64.decode(base64Audio, Base64.DEFAULT) }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                fail("Empty audio payload")
+                return@post
             }
-
-            // Create temporary cache file
-            val tempFile = File.createTempFile("raghvi_voice_", ".wav", context.cacheDir)
-            FileOutputStream(tempFile).use { fos ->
-                fos.write(audioBytes)
-                fos.flush()
-            }
-            currentTempFile = tempFile
-            onCompletionCallback = onFinished
-
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .build()
-                )
-                setDataSource(tempFile.absolutePath)
-                setOnPreparedListener { mp ->
-                    mp.start()
-                    _playbackState.update {
-                        it.copy(
-                            isPlaying = true,
-                            activeMessageId = messageId,
-                            errorMessage = null
-                        )
-                    }
-                }
-                setOnCompletionListener {
-                    stop()
-                    onCompletionCallback?.invoke()
-                }
-                setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                    stop()
-                    _playbackState.update {
-                        it.copy(
-                            isPlaying = false,
-                            errorMessage = "Audio playback failed (code $what)"
-                        )
-                    }
-                    true
-                }
-                prepareAsync()
-            }
-            mediaPlayer = player
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize audio playback", e)
-            _playbackState.update {
-                it.copy(
-                    isPlaying = false,
-                    errorMessage = "We couldn't play that voice message."
-                )
+            _playbackState.update { it.copy(isPlaying = true, activeMessageId = messageId, errorMessage = null) }
+            startPlayer(context, bytes, prefix = "raghvi_voice_") {
+                stopInternal()
             }
         }
     }
-
-    // ------------------------------------------------------------------
-    // Sequential queue playback (live streaming + streamed-message replay)
-    // ------------------------------------------------------------------
 
     /** Begin a new sequential playback session for [messageId]; clears any prior audio. */
     fun beginStream(context: Context, messageId: String, onFinished: () -> Unit = {}) {
         mainHandler.post {
             stopInternal()
-            queue.clear()
+            appContext = context.applicationContext
+            finished.track(onFinished)
             queueActive = true
             queuePlaying = false
-            queueMessageId = messageId
-            queueContext = context.applicationContext
-            queueOnFinished = onFinished
-            _playbackState.update {
-                it.copy(isPlaying = true, activeMessageId = messageId, errorMessage = null)
-            }
+            _playbackState.update { it.copy(isPlaying = true, activeMessageId = messageId, errorMessage = null) }
         }
     }
 
@@ -144,12 +86,9 @@ object AudioPlayer {
         if (base64Audio.isNullOrBlank()) return
         mainHandler.post {
             if (!queueActive) return@post
-            val bytes = try {
-                Base64.decode(base64Audio, Base64.DEFAULT)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to decode streamed audio chunk", e)
-                null
-            }
+            val bytes = runCatching { Base64.decode(base64Audio, Base64.DEFAULT) }
+                .onFailure { Log.w(TAG, "Failed to decode streamed audio chunk", it) }
+                .getOrNull()
             if (bytes == null || bytes.isEmpty()) return@post
             queue.addLast(bytes)
             if (!queuePlaying) playNextInQueue()
@@ -160,7 +99,7 @@ object AudioPlayer {
     fun endStream() {
         mainHandler.post {
             queueActive = false
-            if (!queuePlaying && queue.isEmpty()) finishQueue()
+            if (!queuePlaying && queue.isEmpty()) stopInternal()
         }
     }
 
@@ -172,19 +111,27 @@ object AudioPlayer {
     }
 
     private fun playNextInQueue() {
-        val ctx = queueContext
+        val ctx = appContext
         val bytes = queue.removeFirstOrNull()
         if (bytes == null || ctx == null) {
-            if (!queueActive) finishQueue() else queuePlaying = false
+            queuePlaying = false
+            if (!queueActive) stopInternal()
             return
         }
         queuePlaying = true
+        startPlayer(ctx, bytes, prefix = "raghvi_stream_") {
+            releaseCurrentPlayer()
+            mainHandler.post { playNextInQueue() }
+        }
+    }
+
+    /** Plays one clip; [onClipDone] runs when it completes or fails. */
+    private fun startPlayer(context: Context, bytes: ByteArray, prefix: String, onClipDone: () -> Unit) {
         try {
-            val tempFile = File.createTempFile("raghvi_stream_", ".wav", ctx.cacheDir)
+            val tempFile = File.createTempFile(prefix, ".wav", context.cacheDir)
             FileOutputStream(tempFile).use { it.write(bytes); it.flush() }
             currentTempFile = tempFile
-
-            val player = MediaPlayer().apply {
+            mediaPlayer = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -193,34 +140,25 @@ object AudioPlayer {
                 )
                 setDataSource(tempFile.absolutePath)
                 setOnPreparedListener { it.start() }
-                setOnCompletionListener {
-                    releaseCurrentPlayer()
-                    mainHandler.post { playNextInQueue() }
-                }
+                setOnCompletionListener { onClipDone() }
                 setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "Stream MediaPlayer error: what=$what extra=$extra")
-                    releaseCurrentPlayer()
-                    mainHandler.post { playNextInQueue() }
+                    Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
+                    _playbackState.update { it.copy(errorMessage = "Audio playback failed (code $what)") }
+                    onClipDone()
                     true
                 }
                 prepareAsync()
             }
-            mediaPlayer = player
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to play queued audio chunk", e)
-            releaseCurrentPlayer()
-            mainHandler.post { playNextInQueue() }
+            Log.e(TAG, "Failed to play audio", e)
+            _playbackState.update { it.copy(errorMessage = "We couldn't play that voice message.") }
+            onClipDone()
         }
     }
 
-    private fun finishQueue() {
-        queuePlaying = false
-        queueActive = false
-        queueMessageId = null
-        queueContext = null
-        _playbackState.update { it.copy(isPlaying = false, activeMessageId = null) }
-        queueOnFinished?.invoke()
-        queueOnFinished = null
+    private fun fail(message: String) {
+        _playbackState.update { it.copy(errorMessage = message) }
+        stopInternal()
     }
 
     private fun releaseCurrentPlayer() {
@@ -231,39 +169,30 @@ object AudioPlayer {
                 it.release()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Exception releasing stream player", e)
+            Log.w(TAG, "Exception releasing player", e)
         } finally {
             mediaPlayer = null
         }
-        try {
-            currentTempFile?.delete()
-        } catch (_: Exception) {}
+        runCatching { currentTempFile?.delete() }
         currentTempFile = null
     }
 
-    /**
-     * Stops audio playback and clears temp resources (including any active queue).
-     */
+    /** Stops audio playback and clears temp resources (including any active queue). */
     fun stop() {
         mainHandler.post { stopInternal() }
     }
 
+    /** Ends whatever is playing and runs its onFinished once. */
     private fun stopInternal() {
         queue.clear()
         queueActive = false
         queuePlaying = false
-        queueMessageId = null
-        queueContext = null
-        queueOnFinished = null
         releaseCurrentPlayer()
-        _playbackState.update {
-            it.copy(isPlaying = false, activeMessageId = null)
-        }
+        _playbackState.update { it.copy(isPlaying = false, activeMessageId = null) }
+        finished.finish()
     }
 
-    /**
-     * Toggle play/pause for a specific message.
-     */
+    /** Toggle play/stop for a specific message. */
     fun togglePlay(
         context: Context,
         messageId: String,
