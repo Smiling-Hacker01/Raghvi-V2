@@ -132,3 +132,34 @@ async def test_stream_empty_message_rejected(client: AsyncClient, auth_headers: 
         "/chat/live-gemini-voice/stream", json={"message": "   "}, headers=auth_headers
     )
     assert resp.status_code == 422
+
+
+class _CutOffGeminiAdapter(_StreamGeminiAdapter):
+    """A reply that stops before its closing tags, as a token limit or dropped stream does."""
+
+    async def send_message_stream(self, messages, system_prompt, max_tokens=2000, temperature=0.7):
+        for part in ["<emotion>playful</emotion>\n<voice_text>", "Arre suno toh... kal milte"]:
+            yield part
+
+
+async def test_cut_off_reply_never_shows_raw_tags(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    monkeypatch.setattr(gemini_module, "GeminiAdapter", _CutOffGeminiAdapter)
+    resp = await client.post(
+        "/chat/live-gemini-voice/stream", json={"message": "hello"}, headers=auth_headers
+    )
+    events = dict(_parse_sse(resp.text))
+    assert events["done"]["assistant_message"] == "Arre suno toh... kal milte"
+    assert "<" not in events["audio"]["text"]
+
+
+async def test_hindi_alarm_request_reaches_the_phone(client: AsyncClient, auth_headers: dict):
+    resp = await client.post(
+        "/chat/live-gemini-voice/stream",
+        json={"message": "कल सुबह 6 बजे का अलार्म लगा दो"},
+        headers=auth_headers,
+    )
+    proposal = dict(_parse_sse(resp.text))["done"]["action_proposal"]
+    assert proposal["action_type"] == "set_alarm"
+    assert proposal["parameters"] == {"hour": 6, "minute": 0}

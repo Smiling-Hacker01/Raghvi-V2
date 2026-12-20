@@ -115,6 +115,10 @@ def test_intent_keeps_date_time_and_topic() -> None:
         "date": "tomorrow",
         "time": "4 pm",
         "attendees": ["rahul@example.com"],
+        "kind": "meeting",
+        "duration_minutes": None,
+        "people": [],
+        "no_invite": False,
     }
 
 

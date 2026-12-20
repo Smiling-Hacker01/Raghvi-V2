@@ -1,0 +1,300 @@
+"""Bring a spoken command into the Latin-script form the command parsers understand.
+
+Android speech recognition in Hindi writes Devanagari ("कल सुबह 6 बजे का अलार्म लगा दो"),
+while the alarm, meeting and calendar parsers match English and Hinglish words. Instead
+of doubling every pattern, the words those parsers rely on are mapped to their Hinglish
+spelling here, whole words only. Anything not in the table (names, topics, message text)
+is left exactly as the user said it.
+
+Only the command parsers use this; the text stored and shown to the user is unchanged.
+"""
+
+import re
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+# A Devanagari word: letters plus their vowel signs and virama.
+_WORD = re.compile(r"[ऀ-ॣॱ-ॿ]+")
+
+_WORDS = {
+    # nouns the parsers look for
+    "अलार्म": "alarm",
+    "अलार्मस": "alarms",
+    "टाइमर": "timer",
+    "मीटिंग": "meeting",
+    "मिटिंग": "meeting",
+    "मीटिंग्स": "meetings",
+    "कॉल": "call",
+    "इवेंट": "event",
+    "कैलेंडर": "calendar",
+    "कैलेंडार": "calendar",
+    "कैलेण्डर": "calendar",
+    "इनवाइट": "invite",
+    "इन्वाइट": "invite",
+    "इनविटेशन": "invitation",
+    "इन्विटेशन": "invitation",
+    "ईमेल": "email",
+    "मेल": "mail",
+    "रिमाइंडर": "reminder",
+    # verbs
+    "सेट": "set",
+    "शेड्यूल": "schedule",
+    "शेड्यूल्ड": "scheduled",
+    "शेड्युल": "schedule",
+    "रीशेड्यूल": "reschedule",
+    "कैंसिल": "cancel",
+    "कैंसल": "cancel",
+    "डिलीट": "delete",
+    "ऐड": "add",
+    "एड": "add",
+    "बुक": "book",
+    "फिक्स": "fix",
+    "क्रिएट": "create",
+    "कर": "kar",
+    "करो": "karo",
+    "करदो": "kardo",
+    "करना": "karna",
+    "करें": "karen",
+    "कीजिए": "kijiye",
+    "दो": "do",
+    "दे": "de",
+    "देना": "dena",
+    "दें": "den",
+    "दीजिए": "dijiye",
+    "दीजिये": "dijiye",
+    "लगा": "laga",
+    "लगाओ": "lagao",
+    "लगाना": "lagana",
+    "लगादो": "lagado",
+    "रख": "rakh",
+    "रखो": "rakho",
+    "रखना": "rakhna",
+    "डाल": "daal",
+    "डालो": "daalo",
+    "भेज": "bhej",
+    "भेजो": "bhejo",
+    "भेजना": "bhejna",
+    "उठा": "utha",
+    "उठाना": "uthana",
+    "जगा": "jaga",
+    "जगाना": "jagana",
+    "बंद": "band",
+    "हटा": "hata",
+    "हटाओ": "hatao",
+    "दिखा": "dikha",
+    "दिखाओ": "dikhao",
+    "बदल": "badal",
+    "बदलो": "badlo",
+    # days and times
+    "आज": "aaj",
+    "कल": "kal",
+    "परसों": "parso",
+    "सुबह": "subah",
+    "शाम": "shaam",
+    "रात": "raat",
+    "दोपहर": "dopahar",
+    "बजे": "baje",
+    "बज": "baj",
+    "मिनट": "minute",
+    "घंटे": "ghante",
+    "घंटा": "ghanta",
+    "घंटों": "ghanton",
+    "सेकंड": "second",
+    "साढ़े": "saade",
+    "सवा": "sava",
+    "पौने": "paune",
+    "डेढ़": "dedh",
+    "ढाई": "dhai",
+    "एएम": "am",
+    "पीएम": "pm",
+    "रोज़": "roz",
+    "रोज": "roz",
+    "सोमवार": "somvar",
+    "मंगलवार": "mangalvar",
+    "बुधवार": "budhvar",
+    "गुरुवार": "guruvar",
+    "शुक्रवार": "shukravar",
+    "शनिवार": "shanivar",
+    "रविवार": "ravivar",
+    # connecting words the patterns use
+    "का": "ka",
+    "की": "ki",
+    "के": "ke",
+    "को": "ko",
+    "में": "mein",
+    "मे": "me",
+    "से": "se",
+    "लिए": "liye",
+    "लिये": "liye",
+    "साथ": "saath",
+    "वाली": "wali",
+    "वाला": "wala",
+    "और": "aur",
+    "मुझे": "mujhe",
+    "मेरा": "mera",
+    "मेरी": "meri",
+    "मेरे": "mere",
+    "है": "hai",
+    "हैं": "hain",
+    "क्या": "kya",
+    "प्लीज": "please",
+    "प्लीज़": "please",
+}
+
+
+def romanize_command(text: str) -> str:
+    """The text with known Devanagari command words in Hinglish and digits in 0-9.
+
+    Text with no Devanagari is returned unchanged.
+    """
+    if not text or not _DEVANAGARI.search(text):
+        return text
+    text = text.translate(_DIGITS)
+    return _WORD.sub(lambda m: _WORDS.get(m.group(0), m.group(0)), text)
+
+
+# Something a reply to "what time?" / "which day?" / "what's their email?" would contain.
+_DETAIL_CUE = re.compile(
+    r"\d|@|\b(?:am|pm|a\.m\.|p\.m\.|subah|subha|shaam|sham|raat|dopahar|morning|evening|"
+    r"night|afternoon|noon|today|tomorrow|tonight|aaj|kal|parso|monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday|baje|hours?|minutes?|mins?|ghante|ghanta|minat|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",
+    re.IGNORECASE,
+)
+# "Don't invite anyone, just put it on my calendar."
+NO_INVITE = re.compile(
+    r"\b(?:just\s+me|only\s+me|only\s+for\s+me|just\s+for\s+me|no\s+one|nobody|"
+    r"skip(?:\s+(?:the\s+)?invites?)?|don'?t\s+invite|without\s+(?:inviting|him|her|them)|"
+    r"sirf\s+(?:mere|mera|main|mai|mujhe)|bas\s+(?:mere|mera|main)|mere\s+liye\s+hi|"
+    r"invite\s+mat|kisi\s+ko\s+(?:mat|nahi)|koi\s+nahi|akele)\b",
+    re.IGNORECASE,
+)
+_MAX_REPLY_WORDS = 12
+# How many answers in a row Raghvi will collect for one request.
+_MAX_ANSWERS = 5
+FOLLOW_UP_WINDOW = timedelta(minutes=15)
+
+
+def is_answer(text: str) -> bool:
+    """A short message that could answer a question about a missing detail."""
+    answer = romanize_command(text or "")
+    if not answer.strip() or len(answer.split()) > _MAX_REPLY_WORDS:
+        return False
+    return bool(_DETAIL_CUE.search(answer) or NO_INVITE.search(answer))
+
+
+def is_incomplete(text: str) -> bool:
+    """True when this alarm, timer, meeting, calendar event or reschedule request still
+    lacks something Raghvi needs before it can be done."""
+    from app.core.config import get_settings
+    from app.services.calendar_commands import parse_calendar_command
+    from app.services.device_commands import parse_device_command
+    from app.services.meeting_request import parse_meeting_request
+    from app.services.meeting_time import MeetingTimeError, resolve_meeting_start
+
+    device = parse_device_command(text)
+    if device is not None:
+        return device.kind == "needs_detail"
+    calendar = parse_calendar_command(text)
+    if calendar is not None:
+        return calendar.kind == "reschedule" and not (
+            calendar.new_time or calendar.new_date or calendar.shift_minutes is not None
+        )
+    meeting = parse_meeting_request(text)
+    if meeting is None:
+        return False
+    try:
+        resolve_meeting_start(meeting["date"], meeting["time"], get_settings().meeting_timezone)
+    except MeetingTimeError:
+        return True
+    unresolved = len(meeting["people"]) > len(meeting["attendees"])
+    return unresolved and not NO_INVITE.search(text)
+
+
+def pending_request_text(earlier_messages: list[str], reply: str) -> str | None:
+    """The request plus every answer given so far, when ``reply`` answers Raghvi's
+    question about it, else None.
+
+    ``earlier_messages`` are the user's previous messages, newest first. Walking back,
+    each one must be another answer until the request itself is reached, and the
+    request must still have been incomplete before ``reply`` — so Raghvi keeps asking
+    across as many turns as it takes, but a finished request is never run again.
+    """
+    if not is_answer(reply):
+        return None
+    answers: list[str] = []
+    for earlier in earlier_messages[: _MAX_ANSWERS + 1]:
+        if _is_command(earlier):
+            so_far = " ".join([earlier.strip(), *reversed(answers)])
+            if not is_incomplete(so_far):
+                return None
+            # "reschedule my call with Rahul" + "5 pm": the answer is the new time.
+            joiner = " to " if _is_reschedule(so_far) else " "
+            return f"{so_far}{joiner}{reply.strip()}"
+        if not is_answer(earlier):
+            return None  # the conversation moved on
+        answers.append(earlier.strip())
+    return None
+
+
+def _is_reschedule(text: str) -> bool:
+    from app.services.calendar_commands import parse_calendar_command
+
+    command = parse_calendar_command(text)
+    return command is not None and command.kind == "reschedule"
+
+
+def follow_up_text(previous_user_message: str | None, reply: str) -> str | None:
+    """``pending_request_text`` for a single previous message."""
+    if not previous_user_message:
+        return None
+    return pending_request_text([previous_user_message], reply)
+
+
+def _is_command(text: str) -> bool:
+    from app.services.calendar_commands import parse_calendar_command
+    from app.services.communication_service import CommunicationService
+    from app.services.device_commands import parse_device_command
+    from app.services.whatsapp_commands import parse_whatsapp_command
+
+    return bool(
+        parse_device_command(text)
+        or parse_calendar_command(text)
+        or parse_whatsapp_command(text)
+        or CommunicationService.parse_communication_intent(text)
+    )
+
+
+async def command_text_for(message: str, user_id: str, session: AsyncSession) -> str:
+    """The text the command parsers should read for this chat turn.
+
+    Normally the message itself. When the message answers Raghvi's question about a
+    request still missing details ("subah", "kal 4 baje", "rahul@x.com", "sirf mere
+    liye"), it is that request plus all the answers so far, so it can now go ahead —
+    or Raghvi asks for whatever is still missing.
+    """
+    if _is_command(message):
+        return message  # a new request replaces any unfinished one
+    from app.models.conversation import Conversation
+    from app.models.message import Message
+
+    since = datetime.now(UTC).replace(tzinfo=None) - FOLLOW_UP_WINDOW
+    rows = (
+        await session.execute(
+            select(Message.content)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .where(
+                Conversation.user_id == str(user_id),
+                Message.role == "user",
+                Message.created_at >= since,
+            )
+            .order_by(Message.created_at.desc())
+            .limit(_MAX_ANSWERS + 1)
+        )
+    ).all()
+    return pending_request_text([r[0] for r in rows], message) or message

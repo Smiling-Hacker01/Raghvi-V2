@@ -78,6 +78,17 @@ _ADD_PEOPLE_HI = re.compile(
     r"(?:add|invite|shamil|jod)",
     re.IGNORECASE,
 )
+# "send Rahul an invite for the meeting", "Rahul ko meeting ka invite bhej do"
+_SEND_INVITE = re.compile(
+    r"\b(?:send|forward)\s+(?P<people>.+?)\s+(?:an?\s+|the\s+)?(?:calendar\s+)?"
+    rf"(?:invite|invitation)\s+(?:for|to)\s+(?P<target>.*\b{_EVENT}\b.*)",
+    re.IGNORECASE,
+)
+_SEND_INVITE_HI = re.compile(
+    rf"^(?P<people>.+?)\s+ko\s+(?P<target>.*\b{_EVENT}\b.*?)\s+(?:ka|ki|ke)\s+"
+    r"(?:invite|invitation|link)\s+(?:bhej|bhejo|send|de|do)",
+    re.IGNORECASE,
+)
 _REMOVE_PEOPLE = re.compile(
     rf"\b(?:remove|uninvite|drop|take)\s+(?P<people>.+?)\s+(?:from|off|out\s+of)\s+"
     rf"(?P<target>.*\b{_EVENT}\b.*)",
@@ -138,7 +149,9 @@ class CalendarCommand:
 
 
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", text.strip(" .?!")).strip()
+    text = re.sub(r"\s+", " ", text.strip(" .?!")).strip()
+    # "Raghvi, ..." addresses her; it is not part of the command.
+    return re.sub(r"^(?:hey\s+|hi\s+|ok\s+)?ragh(?:a)?vi\b[,!.]?\s*", "", text, flags=re.I)
 
 
 def parse_target(text: str) -> EventTarget:
@@ -180,9 +193,10 @@ def _split_people(text: str) -> list[str]:
 
 def parse_calendar_command(text: str) -> CalendarCommand | None:
     """Recognise a request about existing calendar events, or None."""
+    from app.services.command_text import romanize_command
     from app.services.device_commands import yields_to_memory_or_reminder
 
-    text = _clean(text)
+    text = _clean(romanize_command(text))
     if not text or yields_to_memory_or_reminder(text):
         return None
     low = text.lower()
@@ -194,6 +208,8 @@ def parse_calendar_command(text: str) -> CalendarCommand | None:
         (_REMOVE_PEOPLE_HI, "remove_attendees"),
         (_ADD_PEOPLE, "add_attendees"),
         (_ADD_PEOPLE_HI, "add_attendees"),
+        (_SEND_INVITE, "add_attendees"),
+        (_SEND_INVITE_HI, "add_attendees"),
     ):
         match = pattern.search(text)
         if match:

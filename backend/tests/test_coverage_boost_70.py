@@ -568,6 +568,8 @@ async def test_action_service_lifecycle_and_hooks():
         expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1),
     )
     mock_session.scalar = AsyncMock(return_value=meeting_proposal)
+    # The atomic claim (UPDATE ... WHERE status = awaiting_confirmation) wins once.
+    mock_session.execute = AsyncMock(return_value=MagicMock(rowcount=1))
 
     with patch(
         "app.services.communication_service.CommunicationService.send_meeting_invitations",

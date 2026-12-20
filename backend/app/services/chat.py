@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -190,6 +189,7 @@ class ChatService:
             parse_calendar_command,
             resolve_calendar_command,
         )
+        from app.services.command_text import command_text_for
         from app.services.communication_service import CommunicationService
         from app.services.device_commands import parse_device_command
         from app.services.whatsapp_commands import (
@@ -197,21 +197,23 @@ class ChatService:
             resolve_whatsapp_command,
         )
 
+        # A short answer to Raghvi's question ("subah", "kal 4 baje") completes the
+        # user's previous request; otherwise this is the message itself.
+        command_source = await command_text_for(user_message_content, str(user_id), session)
+
         # Alarms/timers run on the phone; recognise them first so a phrase like
         # "alarm for the meeting" is not mistaken for scheduling a meeting.
-        device_command = parse_device_command(user_message_content)
+        device_command = parse_device_command(command_source)
         # Changes to existing events come before WhatsApp and new meetings, so
         # "reschedule my meeting" is not read as scheduling a new one.
-        calendar_command = None if device_command else parse_calendar_command(user_message_content)
+        calendar_command = None if device_command else parse_calendar_command(command_source)
         whatsapp_command = (
-            None
-            if device_command or calendar_command
-            else parse_whatsapp_command(user_message_content)
+            None if device_command or calendar_command else parse_whatsapp_command(command_source)
         )
         comm_intent = (
             None
             if device_command or calendar_command or whatsapp_command
-            else CommunicationService.parse_communication_intent(user_message_content)
+            else CommunicationService.parse_communication_intent(command_source)
         )
         comm_context_str = device_command.prompt_context() if device_command else None
         action_proposal = device_command.action_dict() if device_command else None
@@ -298,34 +300,17 @@ class ChatService:
 
                 elif intent_type == "schedule_meeting":
                     from app.services.calendar_service import timezone_for
-                    from app.services.meeting_time import MeetingTimeError
 
-                    try:
-                        proposal = await CommunicationService.schedule_meeting_action(
-                            user_id=str(user_id),
-                            title=comm_intent.get("title") or "Meeting",
-                            date=comm_intent.get("date"),
-                            start_time=comm_intent.get("time"),
-                            attendees=comm_intent.get("attendees", []),
-                            session=session,
-                            timezone=await timezone_for(str(user_id), session),
-                        )
-                    except MeetingTimeError as e:
-                        comm_context_str = CommunicationService.meeting_needs_details_context(
-                            str(e)
-                        )
-                    else:
-                        comm_context_str = (
-                            CommunicationService.meeting_awaiting_confirmation_context(proposal)
-                        )
-                        # Same card as live chat: the user confirms before invites go out.
-                        action_proposal = {
-                            "proposal_id": str(proposal.id),
-                            "action_type": "schedule_meeting",
-                            "parameters": proposal.parameters or {},
-                            "description": proposal.description,
-                            "meet_link": None,
-                        }
+                    # Same card as live chat: the user confirms before invites go out.
+                    (
+                        comm_context_str,
+                        action_proposal,
+                    ) = await CommunicationService.propose_meeting(
+                        comm_intent,
+                        str(user_id),
+                        session,
+                        await timezone_for(str(user_id), session),
+                    )
             except Exception as e:
                 logger.warning(f"Communication processing error: {e}")
 
@@ -383,17 +368,12 @@ class ChatService:
             voice_text = raw_response_text
             chat_text = raw_response_text
 
-            _flags = re.DOTALL | re.IGNORECASE
-            emotion_match = re.search(r"<emotion>(.*?)</emotion>", raw_response_text, _flags)
-            voice_match = re.search(r"<voice_text>(.*?)</voice_text>", raw_response_text, _flags)
-            chat_match = re.search(r"<chat_text>(.*?)</chat_text>", raw_response_text, _flags)
+            from app.services.ai.reply_tags import split_persona_reply
 
-            if emotion_match:
-                emotion = emotion_match.group(1).strip().lower()
-            if voice_match:
-                voice_text = voice_match.group(1).strip()
-            if chat_match:
-                chat_text = chat_match.group(1).strip()
+            parts = split_persona_reply(raw_response_text)
+            voice_text, chat_text = parts.spoken, parts.display
+            if parts.emotion:
+                emotion = parts.emotion
 
         except Exception as e:
             logger.error(f"LLM error for user {user_id}: {e}")

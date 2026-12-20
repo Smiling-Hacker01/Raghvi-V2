@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.action import ActionProposal
@@ -161,6 +161,26 @@ class ActionService:
             )
 
         now = datetime.now(UTC).replace(tzinfo=None)
+        if confirmed and (
+            proposal.action_type == "schedule_meeting" or proposal.action_type in CALENDAR_CHANGES
+        ):
+            # Claim the proposal and commit before touching Google, so a double tap or a
+            # retried request can never run it twice: only one claim can succeed.
+            claimed = await session.execute(
+                update(ActionProposal)
+                .where(
+                    ActionProposal.id == proposal.id,
+                    ActionProposal.status == "awaiting_confirmation",
+                )
+                .values(status="confirmed", confirmed_at=now)
+            )
+            await session.commit()
+            if claimed.rowcount != 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This action is already being carried out",
+                )
+            await session.refresh(proposal)
         if confirmed:
             proposal.status = "confirmed"
             proposal.confirmed_at = now
@@ -183,6 +203,9 @@ class ActionService:
                         session=session,
                         start_at=params.get("start_at"),
                         timezone=params.get("timezone"),
+                        duration_minutes=params.get("duration_minutes"),
+                        conference=params.get("conference", True),
+                        event_key=str(proposal.id),
                     )
                 except MeetingTimeError as e:
                     params["error"] = str(e)
@@ -205,7 +228,11 @@ class ActionService:
                     ):
                         if key in res:
                             params[key] = res[key]
-                    if res.get("calendar_created") or res.get("sent_to"):
+                    if res.get("calendar_outcome_unknown"):
+                        params["error"] = res.get("error")
+                        params["outcome_unknown"] = True
+                        proposal.status = "failed"
+                    elif res.get("calendar_created") or res.get("sent_to"):
                         proposal.status = "executed"
                     else:
                         proposal.status = "failed"

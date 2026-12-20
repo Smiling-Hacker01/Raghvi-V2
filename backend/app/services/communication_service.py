@@ -21,6 +21,14 @@ from app.services.meeting_time import (
 logger = logging.getLogger(__name__)
 
 
+def google_event_id(key: str) -> str:
+    """A Google Calendar event id derived from our proposal id.
+
+    Google accepts ids of 5-1024 characters from a-v and 0-9; a UUID's hex digits fit.
+    """
+    return "raghvi" + str(key).replace("-", "").lower()
+
+
 class CommunicationService:
     """Manages emails, WhatsApp messages, human-like contextual drafts, and meetings."""
 
@@ -228,6 +236,69 @@ class CommunicationService:
     # -------------------------------------------------------------------------
 
     @staticmethod
+    async def propose_meeting(
+        intent: dict[str, Any], user_id: str, session: AsyncSession, timezone: str | None
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Turn a parsed meeting/event request into (prompt context, action card or None).
+
+        Nothing is created in the calendar here. A request that can't be pinned to an
+        exact future time, or that names someone whose email address Raghvi has never
+        seen, gets a question instead of a card.
+        """
+        from app.core.config import get_settings
+        from app.services.calendar_commands import find_contact_emails
+
+        # Everything still missing is gathered first, so Raghvi asks for all of it at once.
+        missing: list[str] = []
+        try:
+            resolve_meeting_start(
+                intent.get("date"), intent.get("time"), timezone or get_settings().meeting_timezone
+            )
+        except MeetingTimeError as e:
+            missing.append(str(e))
+
+        attendees = list(intent.get("attendees") or [])
+        people = list(intent.get("people") or [])
+        # Addresses typed alongside the names ("Rahul ... rahul.k@x.com", often the answer
+        # to "what's Rahul's email?") are the people meant, and "sirf mere liye" means
+        # invite nobody: either way, don't look the names up.
+        if len(attendees) >= len(people) or intent.get("no_invite"):
+            people = []
+        for name in people:
+            found = await find_contact_emails(name, user_id, session, known=[])
+            if len(found) == 1:
+                if found[0].lower() not in (a.lower() for a in attendees):
+                    attendees.append(found[0])
+            elif found:
+                missing.append(f"which address to invite for '{name}': {', '.join(found[:5])}")
+            else:
+                missing.append(f"the email address of '{name}', so the invitation reaches them")
+        if missing:
+            return CommunicationService.meeting_needs_details_context(*missing), None
+
+        try:
+            proposal = await CommunicationService.schedule_meeting_action(
+                user_id=user_id,
+                title=intent.get("title") or "Meeting",
+                date=intent.get("date"),
+                start_time=intent.get("time"),
+                attendees=attendees,
+                session=session,
+                timezone=timezone,
+                duration_minutes=intent.get("duration_minutes"),
+                conference=intent.get("kind", "meeting") == "meeting",
+            )
+        except MeetingTimeError as e:
+            return CommunicationService.meeting_needs_details_context(str(e)), None
+        return CommunicationService.meeting_awaiting_confirmation_context(proposal), {
+            "proposal_id": str(proposal.id),
+            "action_type": "schedule_meeting",
+            "parameters": proposal.parameters or {},
+            "description": proposal.description,
+            "meet_link": None,
+        }
+
+    @staticmethod
     async def schedule_meeting_action(
         user_id: str,
         title: str,
@@ -237,20 +308,34 @@ class CommunicationService:
         description: str | None = None,
         session: AsyncSession = None,
         timezone: str | None = None,
+        duration_minutes: int | None = None,
+        conference: bool = True,
     ) -> ActionProposal:
-        """Create a meeting proposal for the user to confirm.
+        """Create a meeting (or plain calendar event) proposal for the user to confirm.
 
         The date and time are resolved to one exact moment up front, so the user
         confirms the real slot. Raises MeetingTimeError instead of guessing. No
-        meeting link exists yet: Google Calendar creates the real one on confirmation.
+        meeting link exists yet: Google Calendar creates the real one on confirmation,
+        and only for a meeting (``conference``), not for a plain event.
         """
         from app.core.config import get_settings
+        from app.services.device_commands import format_duration
+        from app.services.meeting_request import (
+            DEFAULT_DURATION_MINUTES,
+            MAX_DURATION_MINUTES,
+        )
 
         tz_name = timezone or get_settings().meeting_timezone
         start = resolve_meeting_start(date, start_time, tz_name)
-        clean_title = (title or "").strip() or "Meeting"
+        minutes = duration_minutes or DEFAULT_DURATION_MINUTES
+        if not 5 <= minutes <= MAX_DURATION_MINUTES:
+            raise MeetingTimeError(
+                f"A calendar entry can be 5 minutes to {MAX_DURATION_MINUTES // 60} hours long"
+            )
+        clean_title = (title or "").strip() or ("Meeting" if conference else "Event")
         clean_attendees = [a.strip() for a in attendees if a and a.strip()]
         when = format_meeting_start(start)
+        length = format_duration(minutes * 60)
 
         parameters = {
             "title": clean_title,
@@ -258,22 +343,27 @@ class CommunicationService:
             "start_time": f"{start:%I:%M %p}".lstrip("0"),
             "start_at": start.isoformat(),
             "timezone": tz_name,
-            "when": when,
+            "when": f"{when} · {length}",
+            "duration_minutes": minutes,
+            "conference": conference,
             "attendees": clean_attendees,
-            "description": description or f"Meeting: {clean_title}",
+            "description": description or f"{'Meeting' if conference else 'Event'}: {clean_title}",
         }
 
         attendees_str = ", ".join(clean_attendees) if clean_attendees else "just you"
-        desc = (
-            f"Schedule '{clean_title}' on {when} with {attendees_str}. "
-            "The Google Meet link is created when you confirm."
-        )
+        if conference:
+            desc = (
+                f"Schedule '{clean_title}' on {when} for {length} with {attendees_str}. "
+                "The Google Meet link is created when you confirm."
+            )
+        else:
+            desc = f"Add '{clean_title}' to your calendar on {when} for {length}."
 
         proposal = ActionProposal(
             user_id=str(user_id),
             action_type="schedule_meeting",
             parameters=parameters,
-            description=desc,
+            description=desc[:255],
             status="awaiting_confirmation",
         )
         session.add(proposal)
@@ -294,12 +384,19 @@ class CommunicationService:
         session: AsyncSession = None,
         start_at: str | None = None,
         timezone: str | None = None,
+        duration_minutes: int | None = None,
+        conference: bool = True,
+        event_key: str | None = None,
     ) -> dict[str, Any]:
         """Create the Google Calendar event and send invitations, reporting what really happened.
 
-        The Meet link is only ever the one Google Calendar returns. Every attendee
-        ends up in exactly one of sent_to, failed_to or no_email. Raises
-        MeetingTimeError if the start cannot be resolved or has already passed.
+        The Meet link is only ever the one Google Calendar returns, and only a meeting
+        (``conference``) asks for one. Every attendee ends up in exactly one of sent_to,
+        failed_to or no_email. Raises MeetingTimeError if the start cannot be resolved or
+        has already passed.
+
+        ``event_key`` (the proposal id) makes the Google event id fixed, so running the
+        same proposal twice can never create a second event or a second set of invites.
         """
         from datetime import UTC, datetime, timedelta
 
@@ -312,7 +409,7 @@ class CommunicationService:
                 raise MeetingTimeError("That meeting time has already passed")
         else:
             start = resolve_meeting_start(date, start_time, tz_name)
-        end = start + timedelta(hours=1)
+        end = start + timedelta(minutes=duration_minutes or 60)
         when = format_meeting_start(start)
 
         invitees = [a.strip() for a in attendees if a and "@" in a]
@@ -328,6 +425,7 @@ class CommunicationService:
             "requires_calendar_reauth": False,
             "error": None,
             "when": when,
+            "calendar_outcome_unknown": False,
         }
 
         # Prefer an OAuth-connected Gmail account: it can create the calendar event.
@@ -348,8 +446,14 @@ class CommunicationService:
                 tz_name=tz_name,
                 invitees=invitees,
                 result=result,
+                conference=conference,
+                event_id=google_event_id(event_key) if event_key else None,
             )
-            if not result["calendar_created"] and invitees:
+            if result["calendar_outcome_unknown"]:
+                # Google may have made the event (and emailed everyone) before the
+                # connection dropped: emailing again could invite people twice.
+                pass
+            elif not result["calendar_created"] and invitees:
                 # Calendar refused: still invite people by email, without a Meet link.
                 await cls._email_calendar_invites(
                     access_token=access_token,
@@ -364,7 +468,7 @@ class CommunicationService:
                 )
 
         # Last resort for anyone still uninvited: plain email from the server account.
-        if not result["calendar_created"]:
+        if not result["calendar_created"] and not result["calendar_outcome_unknown"]:
             for att in invitees:
                 if att in result["sent_to"] or att in result["failed_to"]:
                     continue
@@ -402,53 +506,62 @@ class CommunicationService:
         tz_name: str,
         invitees: list[str],
         result: dict[str, Any],
+        conference: bool = True,
+        event_id: str | None = None,
     ) -> None:
-        """Create the event with a Google Meet conference; Google emails the invitees."""
+        """Create the event, with a Google Meet conference for a meeting; Google emails
+        the invitees. With ``event_id``, a second attempt finds the first event instead
+        of creating another (Google answers 409 for an id already used)."""
         import uuid
 
-        payload = {
+        payload: dict[str, Any] = {
             "summary": title,
             "description": f"{description or title}\n\nScheduled via Raghvi",
             "start": {"dateTime": start.isoformat(), "timeZone": tz_name},
             "end": {"dateTime": end.isoformat(), "timeZone": tz_name},
             "attendees": [{"email": a} for a in invitees],
-            "conferenceData": {
+        }
+        if event_id:
+            payload["id"] = event_id
+        if conference:
+            payload["conferenceData"] = {
                 "createRequest": {
-                    "requestId": f"raghvi-{uuid.uuid4().hex[:12]}",
+                    "requestId": event_id or f"raghvi-{uuid.uuid4().hex[:12]}",
                     "conferenceSolutionKey": {"type": "hangoutsMeet"},
                 }
-            },
-        }
-        url = (
-            "https://www.googleapis.com/calendar/v3/calendars/primary/events"
-            "?conferenceDataVersion=1&sendUpdates=all"
-        )
+            }
+        events_url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+        headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
         try:
-            async with (
-                aiohttp.ClientSession() as client,
-                client.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {access_token}",
-                        "Content-Type": "application/json",
-                    },
+            async with aiohttp.ClientSession() as client:
+                async with client.post(
+                    f"{events_url}?conferenceDataVersion=1&sendUpdates=all",
+                    headers=headers,
                     json=payload,
-                ) as resp,
-            ):
-                if resp.status in (200, 201):
-                    data = await resp.json()
-                else:
-                    body = await resp.text()
-                    logger.warning(f"Calendar API returned {resp.status}: {body[:500]}")
-                    if resp.status in (401, 403):
-                        result["requires_calendar_reauth"] = True
-                        result["error"] = "Google Calendar access was refused"
-                    else:
-                        result["error"] = f"Google Calendar returned an error ({resp.status})"
-                    return
+                ) as resp:
+                    status_code = resp.status
+                    data = await resp.json() if status_code in (200, 201) else None
+                    body = "" if data is not None else await resp.text()
+                if status_code == 409 and event_id:
+                    # This proposal already created its event: report that one, invite nobody twice.
+                    async with client.get(f"{events_url}/{event_id}", headers=headers) as resp:
+                        status_code = resp.status
+                        data = await resp.json() if status_code == 200 else None
+                        body = "" if data is not None else await resp.text()
         except Exception as e:
             logger.warning(f"Calendar API call failed: {e}")
-            result["error"] = "Couldn't reach Google Calendar"
+            result["error"] = (
+                "Couldn't reach Google Calendar, so it's unclear whether the event was made"
+            )
+            result["calendar_outcome_unknown"] = True
+            return
+        if data is None:
+            logger.warning(f"Calendar API returned {status_code}: {body[:500]}")
+            if status_code in (401, 403):
+                result["requires_calendar_reauth"] = True
+                result["error"] = "Google Calendar access was refused"
+            else:
+                result["error"] = f"Google Calendar returned an error ({status_code})"
             return
 
         result["calendar_created"] = True
@@ -594,13 +707,17 @@ class CommunicationService:
         return subject, plain_body, html_body
 
     @staticmethod
-    def meeting_needs_details_context(reason: str) -> str:
-        """Prompt context when a meeting request can't be resolved to an exact time."""
+    def meeting_needs_details_context(*missing: str) -> str:
+        """Prompt context when a meeting/event can't go ahead yet: what is still needed."""
+        needed = "\n".join(f"- {m}" for m in missing)
         return (
             "[COMMUNICATION STATUS: MEETING NEEDS DETAILS]\n"
-            f"Problem: {reason}.\n"
-            "Nothing has been scheduled and no invitation was sent. Ask the user for the "
-            "exact day and time, including AM or PM. Do not say the meeting is scheduled."
+            f"Still needed:\n{needed}\n"
+            "Nothing has been scheduled and no invitation was sent yet. Ask for ALL of these "
+            "together in one short, friendly question (for a time: the day and the time, "
+            "with AM or PM). As soon as they answer you will set it up, so keep asking until "
+            "you have everything; never give up and never tell them to do it themselves. "
+            "If they don't want to invite someone, they can just say 'sirf mere liye'."
         )
 
     @staticmethod
@@ -659,48 +776,15 @@ class CommunicationService:
     @staticmethod
     def parse_communication_intent(text: str) -> dict[str, Any] | None:
         """Parse natural user requests for emails, WhatsApp, and meeting scheduling."""
+        from app.services.meeting_request import parse_meeting_request
+
+        # A new meeting or calendar event. Missing date or time stays None: the caller
+        # asks the user, never guesses.
+        meeting = parse_meeting_request(text)
+        if meeting:
+            return meeting
+
         lower = text.lower()
-
-        meeting_keys = (
-            "schedule meeting",
-            "schedule the meeting",
-            "meeting schedule",
-            "meeting schedule karo",
-            "google meet",
-            "calendar invite",
-            "meeting rakh do",
-            "schedule a call",
-            "schedule call",
-            "set up a meeting",
-            "setup meeting",
-        )
-        is_meeting_intent = any(k in lower for k in meeting_keys) or (
-            "meeting" in lower and any(w in lower for w in ("schedule", "karo", "rakh", "book"))
-        )
-
-        if is_meeting_intent:
-            # Missing date or time stays None: the caller asks the user, never guesses.
-            attendees = re.findall(r"[\w\.-]+@[\w\.-]+\.\w+", text)
-
-            from app.services.meeting_time import find_date_phrase, find_time_phrase
-
-            time_val = find_time_phrase(text)
-            date_val = find_date_phrase(text)
-
-            title = "Meeting"
-            topic = re.search(
-                r"\b(?:regarding|about)\s+(.+?)(?:\s+and\s+(?:send|invite)\b|[.,!?]|$)", text, re.I
-            )
-            if topic:
-                title = topic.group(1).strip()[:100] or title
-
-            return {
-                "type": "schedule_meeting",
-                "title": title,
-                "date": date_val,
-                "time": time_val,
-                "attendees": attendees,
-            }
 
         # 2. Email check or search
         if any(k in lower for k in ("mail", "email")):
