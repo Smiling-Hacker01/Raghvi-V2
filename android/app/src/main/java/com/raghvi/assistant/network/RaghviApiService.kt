@@ -254,7 +254,7 @@ data class CalendarEventItem(
     val html_link: String? = null
 )
 
-/** status: ok, not_connected, needs_reauth or unavailable. */
+/** status: ok, premium_required, not_connected, needs_reauth or unavailable. */
 @Serializable
 data class CalendarEventsResponse(
     val status: String,

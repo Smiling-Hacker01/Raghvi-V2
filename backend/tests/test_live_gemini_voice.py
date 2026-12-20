@@ -70,6 +70,11 @@ class _StubGeminiAdapter:
 @pytest.fixture(autouse=True)
 def _stub_gemini(monkeypatch):
     monkeypatch.setattr(gemini_module, "GeminiAdapter", _StubGeminiAdapter)
+    # Default voice is the stub too, so no test reaches a real TTS service; tests that check
+    # tier selection replace it with their own.
+    monkeypatch.setattr(
+        voice_builder, "build_tiered_voice_adapter", lambda *a, **k: _StubVoiceAdapter()
+    )
     _StubGeminiAdapter.last_system_prompt = None
     _StubGeminiAdapter.last_messages = None
     yield

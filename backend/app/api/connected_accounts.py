@@ -83,7 +83,6 @@ async def connect_account(
 @router.get(
     "/{account_id}",
     response_model=ConnectedAccountResponse,
-    dependencies=[Depends(require_premium)],
 )
 async def get_connected_account(
     account_id: UUID,
@@ -195,7 +194,11 @@ async def sync_all_user_accounts(
 # -------------------------------------------------------------------------
 
 
-@router.get("/oauth/google/authorize", response_model=GoogleOAuthAuthorizeResponse)
+@router.get(
+    "/oauth/google/authorize",
+    response_model=GoogleOAuthAuthorizeResponse,
+    dependencies=[Depends(require_premium)],
+)
 async def get_google_oauth_authorize_url(
     current_user: CurrentUser,
     account_label: Annotated[str, Query(description="Label for this account")] = "Personal Gmail",
@@ -318,7 +321,11 @@ async def handle_google_oauth_callback(
     }
 
 
-@router.post("/oauth/google/exchange", response_model=ConnectedAccountResponse)
+@router.post(
+    "/oauth/google/exchange",
+    response_model=ConnectedAccountResponse,
+    dependencies=[Depends(require_premium)],
+)
 async def exchange_google_oauth_code(
     request: GoogleOAuthExchangeRequest,
     current_user: CurrentUser,

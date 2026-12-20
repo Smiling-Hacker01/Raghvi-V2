@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.middleware.auth import CurrentUser, DbSession
 from app.services import calendar_service as cal
 from app.services.meeting_time import get_timezone
+from app.services.subscription_service import SubscriptionService
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class CalendarEventItem(BaseModel):
 
 
 class CalendarEventsResponse(BaseModel):
-    status: Literal["ok", "not_connected", "needs_reauth", "unavailable"]
+    status: Literal["ok", "premium_required", "not_connected", "needs_reauth", "unavailable"]
     timezone: str
     events: list[CalendarEventItem] = []
     detail: str | None = None
@@ -49,6 +50,14 @@ async def list_events(
     tz = get_timezone(tz_name)
     start = datetime.combine(datetime.now(tz).date(), datetime.min.time(), tzinfo=tz)
     end = start + timedelta(days=days)
+
+    # Calendar is premium. Said as a status, not an error, so the Today screen can explain it.
+    if not await SubscriptionService.has_premium_access(current_user, session):
+        return CalendarEventsResponse(
+            status="premium_required",
+            timezone=tz_name,
+            detail="Your calendar is part of Premium. Your free trial has ended.",
+        )
 
     _account, token = await cal.google_access(str(current_user.id), session)
     if not token:

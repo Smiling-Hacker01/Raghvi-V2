@@ -170,13 +170,22 @@ class RaghviVoiceDaemonService : Service() {
                         )
                     }
                 } else if (proposal != null) {
-                    ActionDispatcher.dispatchAction(applicationContext, proposal.action_type, proposal.parameters)
+                    // Same rule as above: from the background, a tap on a notification opens it.
+                    if (!ActionDispatcher.notifyToRun(applicationContext, proposal.action_type, proposal.parameters)) {
+                        Log.w(TAG, "Action ${proposal.action_type} not shown: invalid or notifications blocked")
+                        RaghviTts.speak(
+                            applicationContext,
+                            "I couldn't show that for you to open. Open the app and ask me again."
+                        )
+                    }
                 }
 
                 updateNotification("Raghvi: ${liveResponse.assistant_message.take(60)}...")
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling wake command in background", e)
-                updateNotification("Listening for 'Hey Raghvi'...")
+                // Say it went wrong rather than going quiet, so the user isn't left waiting.
+                RaghviTts.speak(applicationContext, "Sorry, I couldn't reach Raghvi just now. Please try again.")
+                updateNotification("Couldn't reach Raghvi. Listening again…")
             }
         }
     }
