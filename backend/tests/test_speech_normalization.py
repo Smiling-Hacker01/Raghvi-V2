@@ -107,13 +107,13 @@ def test_currency_is_spoken_with_unit_after_amount(raw, spoken):
 
 
 def test_currency_in_hindi_mode():
-    assert say("इसकी कीमत ₹500 है", is_hindi=True) == "इसकी कीमत 500 रुपये है"
-    assert say("Total $20 hai", is_hindi=True) == "Total 20 डॉलर hai"
+    assert say("इसकी कीमत ₹500 है", is_hindi=True) == "इसकी कीमत पाँच सौ रुपये है"
+    assert say("Total $20 hai", is_hindi=True) == "Total बीस डॉलर hai"
 
 
 def test_percentages():
     assert say("Battery at 50% and 7.5 % tax") == "Battery at 50 percent and 7.5 percent tax"
-    assert say("50% discount", is_hindi=True) == "50 परसेंट discount"
+    assert say("50% discount", is_hindi=True) == "पचास परसेंट discount"
 
 
 def test_temperature():
@@ -150,14 +150,14 @@ def test_simple_maths(raw, spoken):
 
 
 def test_maths_in_hindi_mode():
-    assert say("2 + 2 = 4", is_hindi=True) == "2 प्लस 2 बराबर 4"
+    assert say("2 + 2 = 4", is_hindi=True) == "दो प्लस दो बराबर चार"
 
 
 def test_ranges_dates_and_times():
     assert say("Takes 3-4 days") == "Takes 3 to 4 days"
-    assert say("Takes 3-4 din", is_hindi=True) == "Takes 3 से 4 din"
+    assert say("Takes 3-4 din", is_hindi=True) == "Takes तीन से चार din"
     assert say("Open 24/7") == "Open 24 by 7"
-    # ISO dates, phone numbers and clock times are left for the voice to read.
+    # In English, ISO dates, phone numbers and clock times are left for the voice to read.
     assert say("On 2026-12-19 at 10:30 AM") == "On 2026-12-19 at 10:30 AM"
     assert say("Call 98765-43210") == "Call 98765-43210"
 
@@ -188,8 +188,8 @@ def test_hinglish_reply_with_many_symbols():
     )
     out = say(raw, is_hindi=True)
     assert out == (
-        "Haan ji! Aapka meeting एट 4 PM hai, link meet डॉट google डॉट com par milega. "
-        "Budget 2,000 रुपये approx 20 परसेंट kam और email boss एट company डॉट in pe bhejo."
+        "Haan ji! Aapka meeting एट शाम चार बजे hai, link meet डॉट google डॉट com par milega. "
+        "Budget दो हज़ार रुपये approx बीस परसेंट kam और email boss एट company डॉट in pe bhejo."
     )
 
 
@@ -265,3 +265,62 @@ def test_plain_text_passes_through_unchanged():
     assert say(text) == text
     assert speak_symbols(text) == text
     assert strip_leftover_symbols(text) == text
+
+
+# --- Numbers in the Hindi voice --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "spoken"),
+    [
+        ("मीटिंग 4:30 PM पर है", "मीटिंग शाम साढ़े चार बजे पर है"),
+        ("कल सुबह 7:15 बजे", "कल सुबह सवा सात बजे"),
+        ("शाम 6:45 पे मिलते हैं", "शाम पौने सात बजे पे मिलते हैं"),
+        ("अलार्म 7 am का", "अलार्म सुबह सात बजे का"),
+        ("10:07 baje", "दस बजकर सात मिनट"),
+        ("17:00", "शाम पाँच बजे"),
+        ("00:30", "रात साढ़े बारह बजे"),
+        ("₹1,50,000 मिले", "एक लाख पचास हज़ार रुपये मिले"),
+        ("150000 रुपये", "एक लाख पचास हज़ार रुपये"),
+        ("1500 रुपये", "पंद्रह सौ रुपये"),
+        ("2.5 घंटे", "ढाई घंटे"),
+        ("1.5 लाख", "डेढ़ लाख"),
+        ("4.5 km", "साढ़े चार km"),
+        ("3.14", "तीन दशमलव एक चार"),
+        ("Number 98765 43210 hai", "Number नौ आठ सात छह पाँच, चार तीन दो एक शून्य hai"),
+        ("OTP 482913 hai", "OTP चार आठ दो नौ एक तीन hai"),
+        ("20/12/2026 को", "बीस दिसंबर दो हज़ार छब्बीस को"),
+        ("5 Dec ko", "पाँच दिसंबर ko"),
+        ("Dec 25th", "पच्चीस दिसंबर"),
+        ("साल 2026 में", "साल दो हज़ार छब्बीस में"),
+        ("1999 में", "उन्नीस सौ निन्यानवे में"),
+        ("२० लोग", "बीस लोग"),
+        ("5GB data", "पाँच GB data"),
+        ("3 mails", "तीन mails"),
+    ],
+)
+def test_hindi_voice_says_numbers_in_words(raw, spoken):
+    assert say(raw, is_hindi=True) == spoken
+
+
+@pytest.mark.parametrize(
+    ("n", "words"),
+    [
+        (0, "शून्य"),
+        (11, "ग्यारह"),
+        (99, "निन्यानवे"),
+        (100, "एक सौ"),
+        (1000, "एक हज़ार"),
+        (2026, "दो हज़ार छब्बीस"),
+        (100000, "एक लाख"),
+        (12345678, "एक करोड़ तेईस लाख पैंतालीस हज़ार छह सौ अठहत्तर"),
+    ],
+)
+def test_indian_number_words(n, words):
+    from app.services.voice.number_speech import hindi_number
+
+    assert hindi_number(n) == words
+
+
+def test_english_voice_keeps_digits():
+    assert say("Meeting at 4:30 PM for 1,500 dollars") == "Meeting at 4:30 PM for 1,500 dollars"

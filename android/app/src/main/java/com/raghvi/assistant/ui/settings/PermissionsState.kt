@@ -1,6 +1,6 @@
 package com.raghvi.assistant.ui.settings
 
-enum class PermissionKind { MICROPHONE, NOTIFICATIONS, WHATSAPP_ACCESS }
+enum class PermissionKind { MICROPHONE, NOTIFICATIONS, WHATSAPP_ACCESS, CONTACTS }
 
 enum class Grant { GRANTED, MISSING }
 
@@ -24,7 +24,9 @@ data class DevicePermissions(
     val notificationsAreRuntime: Boolean,
     /** The user already said no to the in-app prompt, so asking again would do nothing. */
     val microphoneDenied: Boolean = false,
-    val notificationsDenied: Boolean = false
+    val notificationsDenied: Boolean = false,
+    val contacts: Boolean = false,
+    val contactsDenied: Boolean = false
 )
 
 fun permissionRows(device: DevicePermissions): List<PermissionRow> = listOf(
@@ -57,6 +59,18 @@ fun permissionRows(device: DevicePermissions): List<PermissionRow> = listOf(
         grant = grant(device.whatsAppListener),
         // Android has no prompt for this one: the user switches it on in system settings.
         action = if (device.whatsAppListener) null else PermissionAction.OPEN_LISTENER_SETTINGS
+    ),
+    PermissionRow(
+        kind = PermissionKind.CONTACTS,
+        title = "Contacts",
+        purpose = "Finds the right WhatsApp chat when you say a name, and asks which one if " +
+            "several contacts share it. Your contacts stay on this phone.",
+        grant = grant(device.contacts),
+        action = when {
+            device.contacts -> null
+            device.contactsDenied -> PermissionAction.OPEN_APP_SETTINGS
+            else -> PermissionAction.ASK
+        }
     )
 )
 

@@ -49,6 +49,17 @@ class LiveVoiceSseParserTest {
     }
 
     @Test
+    fun parsesStatusEvent() {
+        val e = LiveVoiceSseParser.parse("status", """{"text":"Checking your mail"}""")
+        assertEquals(LiveVoiceEvent.Status("Checking your mail"), e)
+    }
+
+    @Test
+    fun blankStatusIsIgnored() {
+        assertNull(LiveVoiceSseParser.parse("status", """{"text":"  "}"""))
+    }
+
+    @Test
     fun parsesFinalErrorEvent() {
         val e = LiveVoiceSseParser.parse("error", """{"detail":"no reply","retryable":false}""")
         assertEquals(LiveVoiceEvent.Error("no reply", retryable = false), e)

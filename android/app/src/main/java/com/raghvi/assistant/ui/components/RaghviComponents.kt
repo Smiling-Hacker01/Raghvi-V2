@@ -104,9 +104,17 @@ fun StatusBanner(
     }
 }
 
-/** Three pulsing dots in an assistant bubble, read out as "Raghvi is typing". */
+/**
+ * Three moving dots in an assistant bubble while Raghvi replies. When she is looking
+ * something up first, a short [status] ("Checking your mail") shows before the dots,
+ * softly pulsing, the way modern assistants show work in progress.
+ */
 @Composable
-fun TypingIndicator(modifier: Modifier = Modifier, label: String = "Raghvi is typing") {
+fun TypingIndicator(
+    modifier: Modifier = Modifier,
+    label: String = "Raghvi is typing",
+    status: String? = null
+) {
     val transition = rememberInfiniteTransition(label = "typing")
     Box(
         modifier = modifier
@@ -114,11 +122,33 @@ fun TypingIndicator(modifier: Modifier = Modifier, label: String = "Raghvi is ty
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = Spacing.lg, vertical = Spacing.md)
             .semantics {
-                contentDescription = label
+                contentDescription = status?.let { "Raghvi: $it" } ?: label
                 liveRegion = LiveRegionMode.Polite
             }
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (status != null) {
+                val shimmer = transition.animateFloat(
+                    initialValue = 0.55f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 900),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "status"
+                )
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .alpha(shimmer.value)
+                        .padding(end = Spacing.xs)
+                )
+            }
             repeat(3) { index ->
                 val alpha = transition.animateFloat(
                     initialValue = 0.3f,

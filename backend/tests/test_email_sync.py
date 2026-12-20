@@ -34,7 +34,7 @@ async def test_email_sync_polls_only_active_email_accounts(test_session, user):
     )
     await test_session.commit()
 
-    fake_sync = AsyncMock(return_value=[SimpleNamespace(new_messages_count=3)])
+    fake_sync = AsyncMock(return_value=[SimpleNamespace(synced_count=3, status="success")])
     with patch.object(ConnectedAccountService, "sync_all_accounts", new=fake_sync):
         total = await run_email_sync(test_session)
 

@@ -3,6 +3,7 @@ package com.raghvi.assistant.ui.chat
 import com.raghvi.assistant.ui.theme.Sizes
 import com.raghvi.assistant.ui.theme.Spacing
 import com.raghvi.assistant.ui.theme.RaghviTheme
+import android.Manifest
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.raghvi.assistant.actions.ContactLookup
 import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ActionProposalPayload
 
@@ -43,10 +48,22 @@ import com.raghvi.assistant.network.ActionProposalPayload
 fun WhatsAppDraftCard(
     action: ActionProposalPayload,
     result: WhatsAppActions.Result?,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    onChooseContact: (ContactLookup.PhoneContact?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val request = WhatsAppActions.parse(action.parameters)
+    // Contacts are asked for only when a name has to be matched to a number; either way
+    // the send goes ahead (without them, WhatsApp opens for the user to pick the chat).
+    val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        onSend()
+    }
+    val sendTapped = {
+        val needs = request != null &&
+            WhatsAppActions.needsContact(request, WhatsAppActions.hasLiveReply(request)) &&
+            !ContactLookup.hasPermission(context)
+        if (needs) contactsLauncher.launch(Manifest.permission.READ_CONTACTS) else onSend()
+    }
     val listenerOn = NotificationManagerCompat.getEnabledListenerPackages(context)
         .contains(context.packageName)
 
@@ -95,17 +112,26 @@ fun WhatsAppDraftCard(
                         Spacer(Modifier.height(Spacing.sm))
                     }
                     Button(
-                        onClick = onSend,
+                        onClick = sendTapped,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = RaghviTheme.colors.success, contentColor = RaghviTheme.colors.onSuccess)
                     ) { Text(if (result == null) "Send" else "Try again") }
                 }
                 WhatsAppActions.Result.Sending -> Text(result.message, style = MaterialTheme.typography.bodySmall)
-                else -> Text(
-                    (if (result is WhatsAppActions.Result.Sent) "✓ " else "") + result.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (result is WhatsAppActions.Result.Sent) RaghviTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                is WhatsAppActions.Result.ChooseContact -> ContactChooser(result, onChooseContact)
+                else -> {
+                    Text(
+                        (if (result is WhatsAppActions.Result.Sent) "✓ " else "") + result.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (result is WhatsAppActions.Result.Sent) RaghviTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    // The card stays usable: WhatsApp may have been closed before Send, or
+                    // the user wants the same words to go again.
+                    Spacer(Modifier.height(Spacing.xs))
+                    OutlinedButton(onClick = sendTapped, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (result is WhatsAppActions.Result.NeedsYourTap) "Open WhatsApp again" else "Send again")
+                    }
+                }
             }
 
             if (!listenerOn && result == null) {
@@ -125,5 +151,30 @@ fun WhatsAppDraftCard(
                 }) { Text("Turn on notification access") }
             }
         }
+    }
+}
+
+/** Several contacts share the name: one button per number, plus "pick in WhatsApp". */
+@Composable
+private fun ContactChooser(
+    result: WhatsAppActions.Result.ChooseContact,
+    onChoose: (ContactLookup.PhoneContact?) -> Unit
+) {
+    Text(result.message, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(Spacing.sm))
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Spacing.xs)) {
+        result.options.forEach { contact ->
+            OutlinedButton(onClick = { onChoose(contact) }, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(contact.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        listOfNotNull(contact.label, contact.number).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        TextButton(onClick = { onChoose(null) }) { Text("None of these — pick in WhatsApp") }
     }
 }

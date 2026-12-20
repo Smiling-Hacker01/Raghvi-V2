@@ -27,7 +27,8 @@ import kotlinx.serialization.json.jsonPrimitive
  *
  * 1. **Direct reply** — through the chat's own notification Reply action, when that chat
  *    has a notification showing. Confirmed when WhatsApp re-posts the chat with it.
- * 2. **Open the chat** — `wa.me/<number>?text=…` when the contact is a phone number.
+ * 2. **Open the chat** — `wa.me/<number>?text=…` when the contact is a phone number, or
+ *    a name found in the phone's contacts (the user picks which one when several match).
  * 3. **Pick the chat** — WhatsApp's share screen with the text filled in.
  *
  * Routes 2 and 3 leave the final tap to the user: no supported API sends silently from a
@@ -44,7 +45,13 @@ object WhatsAppActions {
     const val EXTRA_CONVERSATION = "conversation"
     const val EXTRA_MESSAGE = "message"
 
-    data class Request(val contact: String, val conversation: String?, val message: String)
+    data class Request(
+        val contact: String,
+        val conversation: String?,
+        val message: String,
+        /** The number picked from the phone's contacts for [contact], digits only. */
+        val phoneDigits: String? = null
+    )
 
     sealed class Route {
         data object DirectReply : Route()
@@ -68,7 +75,45 @@ object WhatsAppActions {
         /** WhatsApp is open with the text filled in; the user taps send. */
         data class NeedsYourTap(override val message: String) : Result()
         data class Failed(override val message: String) : Result()
+
+        /** Several contacts match the name: the user picks one before anything opens. */
+        data class ChooseContact(
+            val options: List<ContactLookup.PhoneContact>,
+            override val message: String
+        ) : Result()
     }
+
+    /** What to do with the contacts found for a request's name. */
+    sealed class ContactChoice {
+        data class Go(val request: Request) : ContactChoice()
+        data class Ask(val result: Result.ChooseContact) : ContactChoice()
+    }
+
+    /**
+     * True when the request names someone Raghvi can't reach directly: no chat
+     * notification to reply in and no number, so the phone's contacts are worth a look.
+     */
+    fun needsContact(request: Request, hasLiveReply: Boolean): Boolean =
+        !hasLiveReply && request.phoneDigits == null && WhatsAppCapture.phoneDigits(request.contact) == null
+
+    fun hasLiveReply(request: Request): Boolean =
+        WhatsAppReplyRegistry.find(request.conversation, request.contact) != null
+
+    /** One match opens that chat; several ask which; none falls back to picking the chat. Pure. */
+    fun withContacts(request: Request, matches: List<ContactLookup.PhoneContact>): ContactChoice =
+        when (matches.size) {
+            0 -> ContactChoice.Go(request)
+            1 -> ContactChoice.Go(choose(request, matches.single()))
+            else -> ContactChoice.Ask(
+                Result.ChooseContact(
+                    matches,
+                    "You have ${matches.size} contacts named ${request.contact}. Which one should get this?"
+                )
+            )
+        }
+
+    fun choose(request: Request, contact: ContactLookup.PhoneContact): Request =
+        request.copy(contact = contact.name, phoneDigits = contact.digits)
 
     fun parse(params: JsonObject): Request? {
         val message = params["message"]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -81,6 +126,7 @@ object WhatsAppActions {
     /** Which route a request takes, given whether a live Reply action exists. Pure. */
     fun route(request: Request, hasLiveReply: Boolean): Route = when {
         hasLiveReply -> Route.DirectReply
+        request.phoneDigits != null -> Route.OpenChat(request.phoneDigits)
         WhatsAppCapture.phoneDigits(request.contact) != null ->
             Route.OpenChat(WhatsAppCapture.phoneDigits(request.contact)!!)
         else -> Route.PickChat

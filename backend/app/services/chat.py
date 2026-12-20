@@ -253,30 +253,15 @@ class ChatService:
                     # Without a connected account, "no emails" would be a guess, not a fact.
                     comm_context_str = EMAIL_NOT_CONNECTED
                 elif intent_type == "check_email":
-                    acc_label = comm_intent.get("account_label")
-                    emails = await CommunicationService.get_emails(
-                        user_id=str(user_id),
-                        sender_query=comm_intent.get("sender"),
-                        account_label_query=acc_label,
-                        unread_only=comm_intent.get("unread_only", False),
-                        session=session,
-                    )
-                    if emails:
-                        items = [
-                            f"- [{e.account_label or 'Mail'}] {e.sender_name}\n  {e.body[:60]}"
-                            for e in emails[:4]
-                        ]
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: EMAILS FOUND]\n"
-                            f"Found {len(emails)} emails (target account: {acc_label or 'all'}):\n"
-                            + "\n".join(items)
-                        )
-                    else:
-                        target_str = f" in {acc_label} account" if acc_label else ""
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: No new/matching emails found{target_str}]"
-                        )
+                    from app.services.calendar_service import timezone_for
+                    from app.services.email_lookup import check_email_context
 
+                    comm_context_str = await check_email_context(
+                        comm_intent,
+                        str(user_id),
+                        session,
+                        await timezone_for(str(user_id), session),
+                    )
                 elif intent_type == "reply_email":
                     acc_label = comm_intent.get("account_label")
                     emails = await CommunicationService.get_emails(

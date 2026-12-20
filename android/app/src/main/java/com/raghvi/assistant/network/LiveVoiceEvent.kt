@@ -7,13 +7,17 @@ import kotlinx.serialization.json.Json
 /**
  * One event from the live-voice SSE stream (POST /chat/live-gemini-voice/stream).
  *
- * The backend emits, in order: [Meta], then one [Audio] per spoken sentence (so the
+ * The backend emits, in order: [Meta], [Status] while Raghvi looks something up first
+ * (mail, calendar), then one [Audio] per spoken sentence (so the
  * client can start playing the first sentence before the reply is complete), then a
  * final [Done] carrying the display text and any action proposal. [Error] is emitted
  * if the stream could not be parsed.
  */
 sealed interface LiveVoiceEvent {
     data class Meta(val userMessage: String) : LiveVoiceEvent
+
+    /** What Raghvi is doing before she answers, e.g. "Checking your mail". */
+    data class Status(val text: String) : LiveVoiceEvent
 
     data class Audio(
         val seq: Int,
@@ -38,6 +42,9 @@ sealed interface LiveVoiceEvent {
 
 @Serializable
 private data class MetaData(val user_message: String = "")
+
+@Serializable
+private data class StatusData(val text: String = "")
 
 @Serializable
 private data class AudioData(
@@ -75,6 +82,9 @@ object LiveVoiceSseParser {
         return try {
             when (eventName) {
                 "meta" -> LiveVoiceEvent.Meta(json.decodeFromString<MetaData>(data).user_message)
+                "status" -> json.decodeFromString<StatusData>(data).text
+                    .takeIf { it.isNotBlank() }
+                    ?.let { LiveVoiceEvent.Status(it) }
                 "audio" -> json.decodeFromString<AudioData>(data).let {
                     LiveVoiceEvent.Audio(it.seq, it.text, it.audio_base64, it.provider)
                 }

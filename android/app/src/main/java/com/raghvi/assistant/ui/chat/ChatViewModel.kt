@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.raghvi.assistant.network.ActionConfirmationRequest
 import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.actions.ClockActions.ClockResult
+import com.raghvi.assistant.actions.ContactLookup
 import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ApiClient
@@ -17,12 +18,14 @@ import com.raghvi.assistant.network.LiveVoiceStreamClient
 import com.raghvi.assistant.network.friendlyError
 import com.raghvi.assistant.voice.AudioPlayer
 import com.raghvi.assistant.voice.RaghviTts
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class ChatUiState(
@@ -36,7 +39,9 @@ data class ChatUiState(
     val isListeningVoice: Boolean = false,
     val voiceRmsLevel: Float = 0f,
     val partialVoiceText: String = "",
-    val activePlayingMessageId: String? = null
+    val activePlayingMessageId: String? = null,
+    /** What Raghvi is doing while the reply loads ("Checking your mail"). */
+    val sendingStatus: String? = null
 )
 
 /**
@@ -117,8 +122,17 @@ class ChatViewModel : ViewModel() {
     private val _whatsAppResults = MutableStateFlow<Map<String, WhatsAppActions.Result>>(emptyMap())
     val whatsAppResults: StateFlow<Map<String, WhatsAppActions.Result>> = _whatsAppResults.asStateFlow()
 
-    /** The user tapped Send on a WhatsApp draft: send it and record what really happened. */
-    fun sendWhatsApp(messageId: String, context: Context) {
+    /**
+     * The user tapped Send on a WhatsApp draft: send it and record what really happened.
+     * A name is looked up in the phone's contacts first; when several match, the card asks
+     * which one ([chosen]). [pickInWhatsApp] skips the lookup and opens WhatsApp's picker.
+     */
+    fun sendWhatsApp(
+        messageId: String,
+        context: Context,
+        chosen: ContactLookup.PhoneContact? = null,
+        pickInWhatsApp: Boolean = false
+    ) {
         if (_whatsAppResults.value[messageId] == WhatsAppActions.Result.Sending) return
         val params = _uiState.value.messages.firstOrNull { it.id == messageId }?.action_proposal?.parameters ?: return
         val request = WhatsAppActions.parse(params)
@@ -128,7 +142,20 @@ class ChatViewModel : ViewModel() {
         }
         _whatsAppResults.update { it + (messageId to WhatsAppActions.Result.Sending) }
         viewModelScope.launch {
-            val result = WhatsAppActions.send(context, request)
+            var target = if (chosen != null) WhatsAppActions.choose(request, chosen) else request
+            if (chosen == null && !pickInWhatsApp &&
+                WhatsAppActions.needsContact(target, WhatsAppActions.hasLiveReply(target))
+            ) {
+                val matches = withContext(Dispatchers.IO) { ContactLookup.find(context, target.contact) }
+                when (val choice = WhatsAppActions.withContacts(target, matches)) {
+                    is WhatsAppActions.ContactChoice.Ask -> {
+                        _whatsAppResults.update { it + (messageId to choice.result) }
+                        return@launch
+                    }
+                    is WhatsAppActions.ContactChoice.Go -> target = choice.request
+                }
+            }
+            val result = WhatsAppActions.send(context, target)
             _whatsAppResults.update { it + (messageId to result) }
         }
     }
@@ -328,6 +355,7 @@ class ChatViewModel : ViewModel() {
         var provider: String? = null
         var proposal: ActionProposalPayload? = null
         var accepted = false
+        _uiState.update { it.copy(sendingStatus = null) }
 
         try {
             LiveVoiceStreamClient.stream(message = trimmed, mode = "chat", history = historyList)
@@ -335,6 +363,8 @@ class ChatViewModel : ViewModel() {
                     when (event) {
                         // The server has the message now; from here on it must not be resent.
                         is LiveVoiceEvent.Meta -> accepted = true
+                        is LiveVoiceEvent.Status ->
+                            _uiState.update { it.copy(sendingStatus = event.text) }
                         is LiveVoiceEvent.Audio -> {
                             val b64 = event.audioBase64
                             if (!b64.isNullOrBlank()) {
@@ -360,6 +390,7 @@ class ChatViewModel : ViewModel() {
                     }
                 }
         } catch (e: Exception) {
+            _uiState.update { it.copy(sendingStatus = null) }
             if (accepted && e !is LiveReplyFailed && e !is kotlinx.coroutines.CancellationException) {
                 throw LiveReplyFailed(
                     "The connection dropped before Raghvi's reply arrived. " +
@@ -387,7 +418,9 @@ class ChatViewModel : ViewModel() {
             audio_provider = provider ?: "Raghvi Voice",
             action_proposal = proposal
         )
-        _uiState.update { it.copy(messages = it.messages + assistantMsg, isSending = false) }
+        _uiState.update {
+            it.copy(messages = it.messages + assistantMsg, isSending = false, sendingStatus = null)
+        }
         runClockAction(assistantMsg, context)
 
         // No cloned-voice audio came through but autoplay is on — speak on-device.
