@@ -2,7 +2,8 @@
 
 ## Overview
 
-Raghvi implements a **Hybrid Layered Memory Architecture** (per ADR-001) with five memory layers, sensitivity classification, TF-IDF semantic retrieval, and LLM-based auto-extraction.
+Raghvi implements a **Hybrid Layered Memory Architecture** (per ADR-001) with five memory layers, sensitivity classification, pgvector semantic retrieval (TF-IDF fallback), LLM-based
+auto-extraction, and explicit "remember / forget" commands.
 
 ---
 
@@ -13,7 +14,7 @@ Raghvi implements a **Hybrid Layered Memory Architecture** (per ADR-001) with fi
 | **Working Memory** | Current conversation context (last 15-20 messages) | Session-only | Always included in LLM context |
 | **Conversation History** | Full message log | Permanent (until user deletes) | Paginated via `/chat/history` |
 | **Episodic Memory** | Meaningful events, milestones | Permanent | Not yet implemented (MVP) |
-| **Semantic Memory** | Stable facts, preferences, goals | Permanent with lifecycle | TF-IDF retrieval (top-9 per turn) |
+| **Semantic Memory** | Stable facts, preferences, goals | Permanent with lifecycle | pgvector similarity (up to 9 per turn), TF-IDF fallback |
 | **Project Memory** | Project-specific context | Active project duration | Not yet implemented (MVP) |
 
 **Current MVP**: Working Memory + Conversation History + Semantic Memory
@@ -35,6 +36,7 @@ class Memory(Base):
     created_at = Column(DateTime, default=get_utc_now)
     updated_at = Column(DateTime, default=get_utc_now, onupdate=get_utc_now)
     deleted_at = Column(DateTime, nullable=True)    # Soft delete
+    embedding = Column(Vector(768), nullable=True)  # Gemini embedding; Text on SQLite tests
 ```
 
 **Location**: `backend/app/models/memory.py`
@@ -108,8 +110,8 @@ SENSITIVE_PATTERNS = {
                            │
                            ▼
               ┌─────────────────────────┐
-              │    Retrieval (TF-IDF)   │
-              │   Top-9 relevant/turn   │
+              │ Retrieval (pgvector)    │
+              │  Up to 9 relevant/turn  │
               └─────────────────────────┘
                            │
                            ▼
@@ -121,9 +123,24 @@ SENSITIVE_PATTERNS = {
 
 ---
 
-## Memory Retrieval (TF-IDF)
+## Memory Retrieval
 
-### Algorithm
+### Vector search (default)
+
+```python
+class VectorRetriever:
+    async def retrieve(self, user_id, query, session):
+        # On PostgreSQL with embeddings available:
+        #   1. Embed the query (EMBEDDING_PROVIDER / EMBEDDING_MODEL, 768-dim)
+        #   2. Search every approved, non-deleted memory with an embedding,
+        #      ordered by cosine distance (ANN index), limit 9
+        # Otherwise, or when nothing is found: TFIDFRetriever below
+```
+
+Embeddings are written when a memory is saved. `EMBEDDING_PROVIDER=fake` gives deterministic
+vectors for offline tests; SQLite test runs always use the TF-IDF path.
+
+### TF-IDF fallback
 
 ```python
 class TFIDFRetriever:
@@ -182,10 +199,24 @@ async def extract_and_save_memories(user_id, message, session):
 
 ### Key Properties
 
-- **Non-blocking**: Runs as background task after response sent
-- **Fault-tolerant**: Silent failure (empty list) never blocks chat
+- **Non-blocking**: Queued as a durable background job after the reply (retried on failure,
+  swept every `BACKGROUND_JOB_SWEEP_SECONDS`)
+- **Fault-tolerant**: A failed extraction never blocks or changes the chat reply
 - **Deduplication**: Exact-match (case-insensitive) against existing memories
 - **Cost-controlled**: Low temp, small token limit
+
+---
+
+## Remember / Forget Commands
+
+Users can ask directly: "yaad rakhna ki mujhe chai pasand hai", "forget that I live in Pune".
+
+- Request understanding returns `remember` / `forget` with the content in the user's words; the
+  pattern parser `parse_memory_command` is the fallback.
+- `handle_memory_command()` (`backend/app/services/memory/commands.py`) saves the memory or finds
+  and deletes the closest match, and gives the reply a `[MEMORY STATUS]` note.
+- Raghvi only says "I'll remember" when that note confirms the save.
+- Reminders ("yaad dila dena") are not memories: task extraction turns them into tasks and reminders.
 
 ---
 
@@ -237,8 +268,8 @@ class EncryptionService:
 ### Context Injection
 
 ```python
-# In ChatService.send_message():
-relevant_memories = await retriever.retrieve(user_id, user_message, session)
+# In ChatService.send_message() and the live voice endpoints:
+relevant_memories = await get_retriever(top_k=9).retrieve(user_id, user_message, session)
 system_prompt = await build_system_prompt(
     user_memories=relevant_memories,
     user_tasks=active_tasks,

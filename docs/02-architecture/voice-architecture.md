@@ -18,7 +18,7 @@ The architecture decouples conversational business logic from underlying voice m
 ```
                     ┌────────────────────────────┐
                     │ Conversational Application │
-                    │ (/chat/send-with-voice, UI)│
+                    │ (live voice, send-with-voice)│
                     └─────────────┬──────────────┘
                                   │
                                   ▼
@@ -139,6 +139,33 @@ class ProviderCapabilities:
 
 ---
 
+### 3.3 Live Voice (what the app uses)
+
+`POST /chat/live-gemini-voice/stream` (see `backend/app/api/chat.py`):
+
+1. Request understanding and lookups run first; a `status` event ("Checking your mail") is sent
+   while they do.
+2. The reply streams from the model as `<voice_text>` (Devanagari for speech) and `<chat_text>`
+   (shown on screen).
+3. The spoken text is cleaned for speech, then synthesized in **one call** for the whole reply so
+   the voice flows naturally, and sent as one `audio` event (base64, or null if synthesis failed).
+4. `done` carries the on-screen text and any `action_proposal`.
+
+If no audio comes back, the app speaks the reply with Android's on-device TTS
+(`voice/RaghviTts.kt`), after stripping emoji and markdown.
+
+### 3.4 Speech Text Normalization
+
+Before synthesis, `clean_text_for_speech()` (`services/voice/text_normalizer.py`) makes text
+sound natural, especially in Hindi:
+
+- **Numbers** (`number_speech.py`): Indian number words (लाख, करोड़), times with साढ़े / सवा / पौने
+  and day periods, dates, halves and decimals; phone numbers and OTPs read digit by digit.
+- **Symbols** (`symbol_speech.py`): `&`, `%`, `₹` and similar read as words.
+- Emoji and markdown are removed, and markdown links are reduced to their text, so they are never read out.
+
+---
+
 ## 4. Intelligent Routing (`VoiceRouter`)
 
 The `VoiceRouter` (`backend/app/services/voice/router.py`) governs provider selection based on:
@@ -244,15 +271,16 @@ Add test coverage in `backend/tests/test_voice_vendor_agnostic.py`.
 ## 7. Configuration Reference
 
 ```env
-# Priority order (router tries compatible providers in this order)
-VOICE_PROVIDER_PRIORITY=edge_tts,indicf5,elevenlabs,cartesia,deepgram,coqui_xtts
+# Priority order (router tries compatible providers in this order).
+# edge_tts needs no key, so voice works out of the box.
+VOICE_PROVIDER_PRIORITY=edge_tts,elevenlabs,cartesia,deepgram,coqui_xtts
 
 # IndicF5 Sidecar Configuration
 INDICF5_ENDPOINT_URL=http://localhost:8008
 INDICF5_MODEL_ID=ai4bharat/IndicF5
 
 # Coqui XTTS Configuration
-COQUI_XTTS_ENDPOINT_URL=http://localhost:8020
+COQUI_ENDPOINT_URL=http://localhost:8020
 COQUI_MODEL_NAME=tts_models/multilingual/multi-dataset/xtts_v2
 
 # Cloud API Keys
@@ -262,7 +290,7 @@ DEEPGRAM_API_KEY=
 NVIDIA_API_KEY=
 
 # Audio Configuration
-VOICE_SAMPLE_RATE=24000
+VOICE_SAMPLE_RATE=44100
 VOICE_FORMAT=wav
 VOICE_CLONE_MAX_FILE_SIZE=20971520  # 20 MB
 ```
@@ -282,6 +310,8 @@ VOICE_CLONE_MAX_FILE_SIZE=20971520  # 20 MB
 | `POST` | `/voices/{id}/set-default`| Selects default voice profile |
 | `DELETE`| `/voices/{id}` | Permanently deletes voice profile and associated S3 media |
 | `POST` | `/chat/send-with-voice` | Conversational response returned with aligned audio speech |
+| `POST` | `/chat/live-gemini-voice/stream` | Live voice turn as Server-Sent Events (used by the app) |
+| `GET` / `PUT` | `/voices/settings` | The user's voice preferences |
 
 ---
 

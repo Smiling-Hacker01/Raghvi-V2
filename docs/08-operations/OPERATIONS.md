@@ -4,6 +4,12 @@
 
 Day-to-day operational procedures for running Raghvi in production.
 
+> **Current setup**: one Render web service (Docker, free tier, auto-deploys `main`) and a Neon
+> Postgres database with pgvector — see [RENDER.md](../07-deployment/RENDER.md). Logs are in the
+> Render dashboard (JSON when `LOG_JSON=true`), errors in Sentry when `SENTRY_DSN` is set, and
+> Prometheus metrics at `/metrics`. There is no Redis or Kubernetes today; sections that mention
+> them describe a larger future setup.
+
 ---
 
 ## Monitoring & Alerting
@@ -16,15 +22,19 @@ Day-to-day operational procedures for running Raghvi in production.
 | **AI Providers** | Chain attempts per request, provider success/fail rates | Fallback rate > 30%, all providers failing |
 | **Voice** | Synthesis latency, provider failover rate, S3 upload errors | Latency > 10s, S3 errors > 5/min |
 | **Database** | Connections, query latency, replication lag, deadlocks | Connections > 80% pool, lag > 30s |
-| **Redis** | Memory usage, hit rate, evictions | Memory > 85%, hit rate < 90% |
-| **Stripe** | Webhook success rate, subscription events | Webhook failures > 0 |
+| **Request understanding** | Share of turns falling back to the parsers ("understanding failed (...); using the parsers" in logs) | Sustained rise (usually a Gemini quota) |
+| **Integrations** | Email sync failures (logged per account id), Google token refresh errors | Repeated failures for an account |
+| **Background jobs** | Scheduler running, job queue backlog, reminder dispatch | Jobs not draining |
+| **Payments** | Webhook success rate per provider, subscription events | Webhook failures > 0 |
 | **Business** | Active users, messages/day, voice synth/day, subscription conversions | N/A (trend monitoring) |
 
 ### Dashboards
 
-- **Grafana**: Infrastructure + Application dashboards
-- **Sentry**: Error tracking, performance monitoring
-- **Stripe Dashboard**: Revenue, subscriptions, failed payments
+- **Render dashboard**: Deploys, logs, CPU/memory, health checks
+- **Neon console**: Database size, connections, query stats
+- **Sentry** (optional): Error tracking
+- **Google AI Studio / Cloud console**: Gemini usage and quota
+- **Payment dashboards** (Play Console, Stripe, Razorpay): Revenue, subscriptions, failed payments
 
 ### Alert Channels
 
@@ -76,17 +86,40 @@ Day-to-day operational procedures for running Raghvi in production.
 4. Fallback: Disable voice features via feature flag
 5. Post-incident: Add more voice providers, cache synthesized audio
 
+#### SEV-1: Gemini Quota Exhausted (429)
+
+Symptoms: replies come from fallback providers, commands are understood only by the parsers, logs
+show `ClientError 429` / `RESOURCE_EXHAUSTED`.
+
+1. Check which model's quota ran out (the 429 body names the quota and model). Free tier limits are
+   per model and per day; replies (`GEMINI_MODEL`) and understanding
+   (`REQUEST_UNDERSTANDING_MODEL`) count separately.
+2. Chat keeps working: fallbacks answer and the parsers handle commands. Confirm at least one
+   fallback key (Groq, OpenRouter, ...) is set.
+3. Short term: point `REQUEST_UNDERSTANDING_MODEL` or `GEMINI_MODEL` at a model with quota left,
+   or set `REQUEST_UNDERSTANDING_ENABLED=false`.
+4. Lasting fix: a paid Gemini tier or a separate key/project.
+
+#### SEV-2: Mail or Calendar Not Working for a User
+
+1. Ask whether Raghvi told them to connect in Settings — that means no active Google account.
+2. Logs: email sync failures are logged with the account id; OAuth refresh errors mean the user
+   revoked access or the token expired — they reconnect in Settings → Connected accounts.
+3. Check `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` match the Google Cloud console.
+4. Raghvi syncs the inbox when asked about mail (at most every 2 minutes) and in the background
+   every `EMAIL_SYNC_SECONDS`.
+
 #### SEV-2: High Latency on `/chat/send`
 
 1. Check AI provider latency (each provider logs response time)
 2. Check DB query performance (slow query log)
-3. Check memory retrieval performance (TF-IDF on large memory sets)
-4. Scale backend replicas (HPA)
-5. Consider: Reduce memory candidate limit, add Redis caching
+3. Check memory retrieval (pgvector search; the TF-IDF fallback runs when embeddings fail)
+4. Check request understanding time (~2 s normally; capped by `REQUEST_UNDERSTANDING_TIMEOUT_SECONDS`)
+5. Move Render to a paid instance if CPU-bound (one instance: the scheduler runs in-process)
 
-#### SEV-2: Stripe Webhook Failures
+#### SEV-2: Payment Webhook Failures
 
-1. Check Stripe Dashboard → Webhooks for failed deliveries
+1. Check the provider's dashboard (Stripe → Webhooks, Razorpay, Play Console RTDN) for failed deliveries
 2. Verify webhook secret matches
 3. Check backend logs for unhandled event types
 4. Replay failed events from Stripe Dashboard
@@ -99,7 +132,7 @@ Day-to-day operational procedures for running Raghvi in production.
 ### Daily
 
 - [ ] Review error rates and latency dashboards
-- [ ] Check failed Stripe webhooks (replay if needed)
+- [ ] Check failed payment webhooks (replay if needed)
 - [ ] Verify backup completed successfully
 - [ ] Check disk space on all nodes
 - [ ] Review Sentry for new error patterns
@@ -196,7 +229,7 @@ kubectl get hpa raghvi-backend-hpa -n raghvi
 # Read replicas for read-heavy workloads (chat history, memory retrieval)
 ```
 
-### Redis Scaling
+### Redis Scaling (not used today)
 
 ```bash
 # Cluster mode for > 50GB data
@@ -212,8 +245,9 @@ kubectl get hpa raghvi-backend-hpa -n raghvi
 
 | Secret | Frequency | Process |
 |--------|-----------|---------|
-| JWT_SECRET_KEY | Quarterly | Deploy new key, old tokens expire in 14 days (refresh) |
-| AI Provider Keys | Quarterly | Update in secret manager, restart pods |
+| JWT_SECRET_KEY | Quarterly | Set the new key in Render and redeploy; every user signs in again (refresh tokens are signed with it) |
+| AI Provider Keys | Quarterly | Update in Render → Environment; the service restarts |
+| Google OAuth client secret | Yearly or on leak | Create a new secret in Google Cloud, update Render; users stay connected |
 | Stripe Keys | Monthly | Update in Stripe Dashboard + secret manager |
 | Database Password | Quarterly | Update in secret manager, rotate via managed PG |
 | S3 Access Keys | Quarterly | Create new, update secret manager, delete old |
@@ -278,18 +312,23 @@ fields @timestamp, @message, user_id, provider, latency_ms
 
 | Flag | Default | Purpose |
 |------|---------|---------|
-| `voice_enabled` | true | Disable voice synthesis globally |
-| `voice_cloning_enabled` | false | Gate cloning until provider ready |
-| `proactive_briefing_enabled` | false | M5 feature |
-| `android_actions_enabled` | false | M6 feature |
-| `memory_embeddings_enabled` | false | Future pgvector retrieval |
+Switches are plain environment variables (see `backend/.env.example`):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `REQUEST_UNDERSTANDING_ENABLED` | true | Gemini understands requests; false = pattern parsers only |
+| `SCHEDULER_ENABLED` | true | Reminders, briefings, expiry, email sync, job queue |
+| `EMBEDDING_PROVIDER` | gemini | `fake` for offline tests; retrieval falls back to TF-IDF without embeddings |
+| `VOICE_PROVIDER_PRIORITY` | edge_tts,... | Which voice providers are tried, in order |
+| `RATE_LIMIT_ENABLED` | true | Per-IP rate limiting |
+| `SECURITY_HEADERS_ENABLED` | true | Security response headers |
+| `LOG_JSON` | true | JSON logs |
 
 ### Managing Flags
 
 ```bash
-# Via environment variable or config service
-# Deployment: Update ConfigMap, rollout restart
-kubectl set env deployment/raghvi-backend VOICE_CLONING_ENABLED=true -n raghvi
+# Render: Dashboard → raghvi-backend → Environment → edit → Save (the service restarts)
+# Local: edit backend/.env, then restart the backend
 ```
 
 ---
@@ -394,7 +433,13 @@ kubectl set env deployment/raghvi-backend VOICE_CLONING_ENABLED=true -n raghvi
 ## Useful Commands
 
 ```bash
-# Kubernetes
+# Render: logs and shell are in the dashboard (Logs / Shell tabs)
+
+# Local stack
+docker compose logs -f backend
+docker compose exec postgres psql -U raghvi -d raghvi
+
+# Kubernetes (future setup)
 kubectl logs -n raghvi -l app=raghvi-backend --tail=100 -f
 kubectl exec -it -n raghvi <pod> -- uv run python -c "import app; print('OK')"
 kubectl port-forward -n raghvi svc/raghvi-backend 8000:80

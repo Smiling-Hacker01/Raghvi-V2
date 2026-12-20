@@ -8,7 +8,8 @@ This directory contains all project documentation organized by category.
 
 | Document | Description |
 |----------|-------------|
-| [Root README](../README.md) | Project overview, setup, API reference, commands |
+| [Root README](../README.md) | What Raghvi does, setup, commands, API overview |
+| [Backend config](../backend/.env.example) | Every backend setting, explained |
 | [MVP Delivery Plan](04-implementations/mvp-delivery-plan.md) | Milestone roadmap (M0–M8) |
 | [Product Brief](00-projects/product-brief.md) | Vision, MVP scope, success metrics |
 
@@ -20,11 +21,9 @@ This directory contains all project documentation organized by category.
 |----------|-------------|
 | [North Star](00-projects/north-star.md) | Vision, mission, product identity, pillars |
 | [Product Brief](00-projects/product-brief.md) | Executive summary, problem, MVP, risks |
-| [Product Constitution](00-projects/product-constitution.md) | Product principles (when available) |
 | [Identity Manifesto](00-projects/raghvi-identity-manifesto.md) | Brand identity |
 | [Glossary](00-projects/glossary.md) | Terminology definitions |
 | [User Research](01-products/user-research.md) | User research findings |
-| [MVP Definition](01-products/mvp-definition.md) | Detailed MVP requirements |
 
 ---
 
@@ -33,10 +32,10 @@ This directory contains all project documentation organized by category.
 | Document | Description |
 |----------|-------------|
 | [Architecture Principles](02-architecture/architecture-principles.md) | Core architectural principles |
-| [AI Architecture](architecture/ai-architecture.md) | Multi-provider AI chain, failover, adapter pattern |
-| [Memory Architecture](architecture/memory-architecture.md) | Memory layers, lifecycle, retrieval, encryption |
-| [Voice Architecture](architecture/voice-architecture.md) | Voice provider chain, synthesis, cloning |
-| [Data Model](architecture/data-model.md) | ER diagram, table descriptions |
+| [AI Architecture](02-architecture/ai-architecture.md) | Request understanding, multi-provider chain, failover |
+| [Memory Architecture](02-architecture/memory-architecture.md) | Memory layers, lifecycle, retrieval, encryption |
+| [Voice Architecture](02-architecture/voice-architecture.md) | Voice provider chain, synthesis, cloning |
+| [Data Model](02-architecture/data-model.md) | ER diagram, table descriptions |
 
 ---
 
@@ -44,7 +43,7 @@ This directory contains all project documentation organized by category.
 
 | Document | Description |
 |----------|-------------|
-| [API Reference](api/API.md) | Complete REST API reference with all endpoints |
+| [API Reference](06-api/API.md) | Complete REST API reference with all endpoints |
 
 ---
 
@@ -79,7 +78,6 @@ This directory contains all project documentation organized by category.
 | Sprint 02 | M2 Chat | [sprint-02-chat.md](05-sprints/sprint-02-chat.md) |
 | Sprint 03 | M2 Memory | [sprint-03-memory.md](05-sprints/sprint-03-memory.md) |
 | Sprint 04 | M2 Tasks | [sprint-04-tasks.md](05-sprints/sprint-04-tasks.md) |
-| Sprint 05 | M3+ Voice & Payments | *(not yet documented)* |
 
 ---
 
@@ -96,8 +94,9 @@ This directory contains all project documentation organized by category.
 
 | Document | Description |
 |----------|-------------|
-| [Deployment Guide](deployment/DEPLOYMENT.md) | Production deployment (when created) |
-| [Operations Guide](operations/OPERATIONS.md) | Monitoring, backup, incidents (when created) |
+| [Render Deployment](07-deployment/RENDER.md) | How the hosted backend is deployed (Render + Neon) |
+| [Deployment Guide](07-deployment/DEPLOYMENT.md) | Environments, configuration and release steps |
+| [Operations Guide](08-operations/OPERATIONS.md) | Monitoring, backups, incidents |
 
 ---
 
@@ -106,7 +105,6 @@ This directory contains all project documentation organized by category.
 | Document | Description |
 |----------|-------------|
 | [Idea Parking Lot](00-projects/idea-parking-lot.md) | Future feature ideas |
-| [M2 Plan](04-implementations/m2-plan.md) | M2 detailed plan |
 
 ---
 
@@ -114,6 +112,6 @@ This directory contains all project documentation organized by category.
 
 - **New developers**: Start with [Root README](../README.md) → [Product Brief](00-projects/product-brief.md) → [MVP Delivery Plan](04-implementations/mvp-delivery-plan.md)
 - **Architecture questions**: Check [Architecture Principles](02-architecture/architecture-principles.md) and relevant ADRs in [03-decisions/](03-decisions/)
-- **API integration**: Use [API Reference](api/API.md)
-- **Sprint history**: Browse [05-sprints/](05-sprints/) for detailed sprint plans and acceptance criteria
+- **API integration**: Use [API Reference](06-api/API.md)
+- **Sprint history**: Browse [05-sprints/](05-sprints/) for the early sprint plans (00–04); later work is tracked in pull requests
 - **Future work**: Check [Idea Parking Lot](00-projects/idea-parking-lot.md) and [MVP Delivery Plan](04-implementations/mvp-delivery-plan.md#7-milestone-overview)

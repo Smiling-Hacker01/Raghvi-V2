@@ -6,10 +6,10 @@
 |-------------|-----|
 | Local (Docker) | `http://localhost:8000` |
 | Local (Android Emulator) | `http://10.0.2.2:8000` |
-| Staging | `https://staging-api.raghvi.example.com` |
-| Production | `https://api.raghvi.example.com` |
+| Production (Render) | `https://raghvi-backend.onrender.com` |
 
-All endpoints prefixed with `/api/v1` in production (currently no prefix in local dev).
+Endpoints have no version prefix. The running server serves interactive OpenAPI docs at `/docs`;
+treat them as the source of truth for exact schemas.
 
 ---
 
@@ -25,8 +25,11 @@ Authorization: Bearer <access_token>
 
 | Token Type | Lifetime | Storage |
 |------------|----------|---------|
-| Access Token | 10 minutes | Client memory |
-| Refresh Token | 14 days | HttpOnly cookie / Android Keystore |
+| Access Token | 15 minutes (`ACCESS_TOKEN_EXPIRE_MINUTES`) | Client memory |
+| Refresh Token | 30 days (`REFRESH_TOKEN_EXPIRE_DAYS`) | Encrypted storage on Android |
+
+A refresh token reused within `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (60 s) of rotation — two requests
+racing — is accepted; any later reuse is treated as theft and revokes the user's tokens.
 
 ### Refresh Flow
 
@@ -229,16 +232,23 @@ Send message to Raghvi, get AI response with memory context.
   "assistant_message": "string",
   "voice_text": "string",        // For TTS (may differ from assistant_message)
   "emotion": "string",           // neutral, happy, sad, empathetic, etc.
-  "tokens_used": "integer"
+  "tokens_used": "integer",
+  "citations": [],               // verified web sources, when a search was used
+  "action_proposal": {}          // or null: an action for the app (see below)
 }
 ```
 
 **Behavior**:
-- Retrieves top-9 relevant memories (TF-IDF)
-- Includes active tasks in context
-- Multi-provider AI failover (transparent)
-- Friendly error responses (never technical)
-- Background: extracts memories & tasks from message
+- Works out what the user wants with Gemini (request understanding), reading the last few
+  messages; falls back to the built-in parsers if Gemini is unavailable
+- Carries out lookups with real data only: mail, calendar, WhatsApp, recent meetings
+- Retrieves up to 9 relevant memories (pgvector similarity) and active tasks
+- Multi-provider AI failover; friendly messages instead of technical errors
+- Background job extracts memories and tasks from the message
+
+**`action_proposal`**: present when the turn needs the app or a confirmation, for example a
+`set_alarm` / `set_timer` device action, a `send_whatsapp_message` draft, or a meeting, email
+reply or calendar change waiting for the user to confirm on its card.
 
 **Errors**: `422` (empty message), `500` (all AI providers failed → friendly message)
 
@@ -275,6 +285,44 @@ Send message, get AI response + synthesized audio.
 ```
 
 **Behavior**: Same as `/chat/send` + voice synthesis via multi-provider chain
+
+---
+
+#### POST /chat/live-gemini-voice
+Live voice turn: the same understanding, lookups and memory as `/chat/send`, with the reply spoken
+by the voice chain.
+
+**Request**:
+```json
+{
+  "message": "string",
+  "mode": "chat",      // or "translate" (transliterate the input only)
+  "history": [],       // optional, older clients
+  "speed": 1.0
+}
+```
+
+**Response**: `200 OK` with the reply text, its Hindi speech text, base64 audio (or null) and an
+optional `action_proposal`.
+
+---
+
+#### POST /chat/live-gemini-voice/stream
+Streaming version used by the app. Same request; the response is Server-Sent Events
+(`text/event-stream`), each with an `event:` name and JSON `data:`:
+
+| Event | Data | When |
+|-------|------|------|
+| `meta` | `{"user_message"}` | First |
+| `status` | `{"text"}` | While Raghvi looks something up, e.g. "Checking your mail", "Finding the meeting link" |
+| `audio` | `{"seq", "text", "audio_base64" \| null, "provider"}` | The spoken reply |
+| `done` | `{"assistant_message", "hindi_text", "action_proposal", "provider"}` | Last, on success |
+| `error` | `{"detail", "retryable"}` | Instead of `done` when the turn failed |
+
+---
+
+#### DELETE /chat/history
+Clears every message in the user's conversation. **Response**: `204 No Content`
 
 ---
 
@@ -907,37 +955,131 @@ Get subscription statistics.
 
 ### Webhooks (`/webhooks`)
 
-#### POST /webhooks/stripe
-Stripe webhook endpoint.
+#### POST /webhooks/{provider_name}
+Payment webhooks for `stripe`, `razorpay` and `google_play`. The provider's adapter verifies the
+signature (or the Google Play RTDN token) and normalizes the event to `subscription.created`,
+`subscription.updated`, `subscription.deleted`, `payment.succeeded`, `payment.failed` or
+`checkout.completed`; subscriptions are updated from that.
 
-**Headers**: `Stripe-Signature: <signature>`
+**Responses**: `200 OK`; `404` for an unregistered provider; `400` when verification fails.
 
-**Body**: Raw Stripe event JSON
+**Note**: point each provider's dashboard at `https://<your-domain>/webhooks/<provider_name>`.
 
-**Events Handled**:
-- `checkout.session.completed` → Activate subscription
-- `customer.subscription.updated` → Update plan/status
-- `customer.subscription.deleted` → Cancel subscription
-- `invoice.payment_failed` → Handle failed payment
+---
 
-**Response**: `200 OK` (Stripe requires 2xx within 10s)
+### Authentication — more (`/auth`)
 
-**Note**: Configure webhook URL in Stripe Dashboard: `https://your-domain/webhooks/stripe`
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/auth/register` | Same as `/auth/signup` |
+| PATCH | `/auth/me` | Update profile (name, phone, email, timezone) |
+| POST | `/auth/change-password` | Change password (signed in) |
+| POST | `/auth/forgot-password` | Email a reset code (always answers the same, so accounts can't be probed) |
+| POST | `/auth/reset-password` | Set a new password with the code |
+
+### Actions (`/actions`)
+Actions Raghvi proposes and the user confirms on a card (meetings, email replies, calendar changes).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/actions` | List the user's proposals |
+| POST | `/actions/propose` | Create a proposal |
+| GET | `/actions/{proposal_id}` | One proposal |
+| POST | `/actions/{proposal_id}/confirm` | `{"confirmed": true}` runs it, `false` cancels; the result (e.g. Meet link) is stored on the proposal |
+
+### Briefings (`/briefings`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/briefings/today` | Today's briefing: greeting, summary, pending and overdue tasks |
+| GET / PATCH | `/briefings/preferences` | When and whether to send the daily briefing |
+
+### Calendar (`/calendar`) and meeting notes (`/meetings`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/calendar/events` | Events from the connected Google Calendar |
+| POST | `/meetings` | Save meeting notes |
+| GET | `/meetings` | List meeting notes |
+| GET / PATCH / DELETE | `/meetings/{meeting_id}` | Read, edit, delete |
+| GET | `/meetings/{meeting_id}/export` | Export notes |
+
+### Communications (`/communications`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/communications/emails` | Synced emails |
+| GET | `/communications/emails/{email_id}/thread` | The email's thread |
+| POST | `/communications/emails/{email_id}/draft-reply` | Draft a reply |
+| GET | `/communications/whatsapp` | WhatsApp messages captured from notifications |
+| POST | `/communications/whatsapp/draft-reply` | Draft a WhatsApp reply |
+| POST | `/communications/meetings/schedule` | Propose a meeting (Google Calendar + Meet) |
+
+### Connected accounts (`/connected-accounts`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/connected-accounts/presets` | Supported providers |
+| GET / POST | `/connected-accounts` | List / add accounts |
+| GET / PUT / DELETE | `/connected-accounts/{account_id}` | Read, update, remove |
+| POST | `/connected-accounts/{account_id}/sync` | Sync one account now |
+| POST | `/connected-accounts/sync-all` | Sync every account |
+| GET | `/connected-accounts/oauth/google/authorize` | Start Google connect |
+| GET | `/connected-accounts/oauth/google/callback` | Google's redirect target |
+| POST | `/connected-accounts/oauth/google/exchange` | Finish the connect from the app |
+
+Google tokens are stored encrypted per user and never returned.
+
+### Devices (`/devices`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/devices/register` | Register an FCM token for push |
+| DELETE | `/devices/{token}` | Unregister it |
+
+### Users (`/users`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/users/export` | Export all of the user's data |
+| DELETE | `/users/me` | Delete the account and its data |
+
+### Creator (`/creator`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/creator/profile` | Public creator profile (no family details) |
+| POST | `/creator/story` | A short story about who made Raghvi |
+
+### Voices — more (`/voices`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET / PUT | `/voices/settings` | Voice preferences |
+| POST | `/voices/clone-custom-sample` | Clone from a custom sample (premium) |
+| POST | `/voices/reset-default` | Back to the default voice |
+| GET | `/voices/{voice_id}/sample`, `/stream`, `/audio` | Play a voice |
+| GET | `/voices/providers/capabilities`, `/voices/providers/health` | Provider info |
+
+### Subscriptions — more (`/subscriptions`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/subscriptions/google-play/verify` | Verify a Google Play purchase |
+
+### Metrics
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/metrics` | Prometheus metrics |
 
 ---
 
 ## Rate Limits
 
-| Endpoint | Limit |
-|----------|-------|
-| `/auth/login` | 5 req/min per IP |
-| `/auth/signup` | 3 req/min per IP |
-| `/chat/send` | 10 req/min per user |
-| `/chat/send-with-voice` | 5 req/min per user |
-| `/voices/synthesize` | 10 req/min per user |
-| All others | 60 req/min per user |
-
-Exceeded limits return `429 Too Many Requests` with `Retry-After` header.
+One limit applies to every endpoint, per client IP: `RATE_LIMIT_DEFAULT` (default `200/minute`).
+It can be turned off with `RATE_LIMIT_ENABLED=false`. Exceeded limits return
+`429 Too Many Requests`. Request bodies over `MAX_REQUEST_BODY_BYTES` (50 MB) are rejected.
 
 ---
 
@@ -955,9 +1097,8 @@ Response includes:
 
 ## Versioning
 
-Current version: **v1** (no prefix in local, `/api/v1` in production)
-
-Breaking changes will increment version. Non-breaking additions (new fields, endpoints) within same version.
+There is a single unversioned API. New fields and endpoints are added without breaking older app
+versions (for example, unknown request fields are ignored).
 
 ---
 
@@ -981,4 +1122,7 @@ Breaking changes will increment version. Non-breaking additions (new fields, end
 | 1.0 | 2026-01 | Initial: Auth, Chat |
 | 1.1 | 2026-02 | Memories (CRUD, sensitivity, retrieval) |
 | 1.2 | 2026-03 | Tasks, Reminders, Auto-extraction |
+| 1.3 | 2026 | Voices, subscriptions (Stripe, Razorpay, Google Play), creator |
+| 1.4 | 2026 | Connected accounts (Google OAuth), mail, calendar, meetings, WhatsApp, actions, briefings, devices, users |
+| 1.5 | 2026-12 | Live voice streaming with `status` events; request understanding with Gemini |
 | 1.3 | 2026-04 | Voice synthesis, cloning, subscriptions |
