@@ -336,9 +336,6 @@ CREATE TABLE system_voices (
 CREATE TABLE creator_profiles (
     id CHAR(36) PRIMARY KEY,               -- Fixed: "1"
     name VARCHAR(255) NOT NULL,
-    father_name VARCHAR(255),
-    mother_name VARCHAR(255),
-    girlfriend_name VARCHAR(255),
     family_lineage TEXT,
     birthplace VARCHAR(255),
     ancestral_roots VARCHAR(255),
@@ -351,7 +348,6 @@ CREATE TABLE creator_profiles (
     dreams TEXT,
     github_url VARCHAR(500),
     linkedin_url VARCHAR(500),
-    instagram_url VARCHAR(500),
     twitter_url VARCHAR(500),
     raghvi_name_origin TEXT,
     creation_purpose TEXT,

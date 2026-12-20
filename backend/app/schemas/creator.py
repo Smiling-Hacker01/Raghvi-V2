@@ -7,9 +7,6 @@ class CreatorProfileResponse(BaseModel):
     """Creator profile information."""
 
     name: str
-    father_name: str
-    mother_name: str
-    girlfriend_name: str
     birthplace: str
     hometown: str
     education_background: str | None
@@ -19,7 +16,6 @@ class CreatorProfileResponse(BaseModel):
     dreams: str | None
     linkedin_url: str | None
     github_url: str | None
-    instagram_url: str | None
 
 
 class CreatorStoryRequest(BaseModel):
