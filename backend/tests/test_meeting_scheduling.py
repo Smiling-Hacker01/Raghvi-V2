@@ -195,7 +195,8 @@ def test_awaiting_confirmation_context_forbids_false_claims() -> None:
     context = CommunicationService.meeting_awaiting_confirmation_context(proposal)
     assert "no invitation has been sent" in context
     assert "do not make up a meeting link" in context
-    assert "Ask for the email address" in context
+    assert "Do not say it is done, set or scheduled" in context
+    assert "they can tell you the email address" in context
 
 
 # ---------------------------------------------------------------------------

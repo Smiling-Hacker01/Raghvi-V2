@@ -170,7 +170,9 @@ async def test_check_with_nothing_captured_says_so(client: AsyncClient, auth_hea
     ai = _mock_ai()
     with patch("app.services.chat.get_ai_client", return_value=ai):
         await client.post(
-            "/chat/send", headers=auth_headers, json={"content": "what did Neha say on whatsapp"}
+            "/chat/send",
+            headers={**auth_headers, "X-Raghvi-Device-Access": "whatsapp_notifications=on"},
+            json={"content": "what did Neha say on whatsapp"},
         )
     prompt = ai.send_message.call_args.kwargs["system_prompt"]
     assert "[WHATSAPP: NO CAPTURED MESSAGES FROM NEHA]" in prompt
@@ -239,7 +241,9 @@ async def test_lookup_failure_is_reported_not_guessed(client: AsyncClient, auth_
         ),
     ):
         resp = await client.post(
-            "/chat/send", headers=auth_headers, json={"content": "check whatsapp from Priya"}
+            "/chat/send",
+            headers={**auth_headers, "X-Raghvi-Device-Access": "whatsapp_notifications=on"},
+            json={"content": "check whatsapp from Priya"},
         )
     assert resp.status_code == 200
     assert "[WHATSAPP: LOOKUP FAILED]" in ai.send_message.call_args.kwargs["system_prompt"]
@@ -263,3 +267,63 @@ def test_received_at_parsing_reference():
 )
 def test_meeting_memory_and_reminder_requests_take_precedence(text):
     assert parse_whatsapp_command(text) is None
+
+
+@pytest.mark.asyncio
+async def test_check_with_access_off_asks_to_turn_it_on(client: AsyncClient, auth_headers: dict):
+    ai = _mock_ai()
+    with patch("app.services.chat.get_ai_client", return_value=ai):
+        await client.post(
+            "/chat/send",
+            headers={**auth_headers, "X-Raghvi-Device-Access": "whatsapp_notifications=off"},
+            json={"content": "koi whatsapp message aaya kya"},
+        )
+    prompt = ai.send_message.call_args.kwargs["system_prompt"]
+    assert "[WHATSAPP: NOT CONNECTED]" in prompt
+    assert "Settings → Permissions → WhatsApp notification access" in prompt
+    assert "like a close friend would" in prompt
+
+
+@pytest.mark.asyncio
+async def test_old_app_with_nothing_ever_received_says_probably_off(
+    client: AsyncClient, auth_headers: dict
+):
+    ai = _mock_ai()
+    with patch("app.services.chat.get_ai_client", return_value=ai):
+        await client.post(
+            "/chat/send", headers=auth_headers, json={"content": "koi whatsapp message aaya kya"}
+        )
+    assert "[WHATSAPP: NOTHING RECEIVED YET]" in ai.send_message.call_args.kwargs["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_send_with_access_off_still_drafts_and_explains(
+    client: AsyncClient, auth_headers: dict
+):
+    ai = _mock_ai()
+    with patch("app.services.chat.get_ai_client", return_value=ai):
+        resp = await client.post(
+            "/chat/send",
+            headers={**auth_headers, "X-Raghvi-Device-Access": "whatsapp_notifications=off"},
+            json={"content": "Rahul ko whatsapp pe bol do ki main 10 minute late hoon"},
+        )
+    assert resp.json()["action_proposal"]["action_type"] == "send_whatsapp_message"
+    assert (
+        "open WhatsApp with this message filled in"
+        in (ai.send_message.call_args.kwargs["system_prompt"])
+    )
+
+
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("whatsapp_notifications=on", {"whatsapp_notifications": True}),
+        ("whatsapp_notifications=off; x=1", {"whatsapp_notifications": False, "x": True}),
+        ("whatsapp_notifications=maybe", {}),
+        (None, {}),
+    ],
+)
+def test_device_access_header_parsing(header, expected):
+    from app.core.device_access import parse_device_access
+
+    assert parse_device_access(header) == expected

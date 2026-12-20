@@ -280,6 +280,12 @@ async def resolve_whatsapp_command(
         )
 
     if command.kind == "check":
+        from app.services.account_status import whatsapp_reading_context
+
+        # Without notification access there is nothing to read: say so, don't guess.
+        blocked = await whatsapp_reading_context(user_id, session)
+        if blocked:
+            return blocked, None
         msgs = await CommunicationService.get_whatsapp_messages(
             user_id=user_id,
             sender_name=command.contact,
@@ -337,4 +343,14 @@ async def resolve_whatsapp_command(
         "The user must tap Send in the app. Repeat the message back and ask them to confirm. "
         "Never say it was sent, and do not change or add to the message."
     )
+    from app.core.device_access import device_allows
+
+    if device_allows("whatsapp_notifications") is False:
+        # Sending still works: the app opens WhatsApp with the text filled in.
+        context += (
+            "\nWhatsApp notification access is off, so the app will open WhatsApp with this "
+            "message filled in and they tap Send there. If they'd like you to reply "
+            "directly in future, they can turn on Settings → Permissions → WhatsApp "
+            "notification access. Mention this lightly, once."
+        )
     return context, action

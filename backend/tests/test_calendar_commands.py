@@ -533,7 +533,10 @@ async def test_new_meetings_use_the_users_timezone(client: AsyncClient, auth_hea
     assert bad.status_code == 422
     ok = await client.patch("/auth/me", headers=auth_headers, json={"timezone": "Europe/Berlin"})
     assert ok.json()["preferences"]["timezone"] == "Europe/Berlin"
-    with patch("app.services.chat.get_ai_client", return_value=_mock_ai()):
+    with (
+        patch("app.services.chat.get_ai_client", return_value=_mock_ai()),
+        patch("app.services.account_status.has_google_calendar", AsyncMock(return_value=True)),
+    ):
         resp = await client.post(
             "/chat/send",
             headers=auth_headers,

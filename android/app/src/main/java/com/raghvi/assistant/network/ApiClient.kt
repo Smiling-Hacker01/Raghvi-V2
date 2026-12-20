@@ -1,6 +1,7 @@
 package com.raghvi.assistant.network
 
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import com.raghvi.assistant.BuildConfig
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -27,6 +28,9 @@ object ApiClient {
 
     private lateinit var tokenManager: TokenManager
 
+    @Volatile
+    private var appContext: Context? = null
+
     /** Set by the screen that can show the login page; called when the session is over. */
     @Volatile
     var onAuthenticationRequired: (() -> Unit)? = null
@@ -41,6 +45,7 @@ object ApiClient {
         if (!::tokenManager.isInitialized) {
             tokenManager = TokenManager(context.applicationContext)
         }
+        appContext = context.applicationContext
     }
 
     fun tokens(): TokenManager {
@@ -64,9 +69,18 @@ object ApiClient {
         refreshRetrofit.create(RaghviApiService::class.java)
     }
 
+    /** What this phone lets Raghvi use right now, read fresh for every request. */
+    private fun deviceAccess(): Map<String, Boolean> {
+        val context = appContext ?: return emptyMap()
+        val whatsApp = NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName)
+        return mapOf(DeviceAccessInterceptor.WHATSAPP_NOTIFICATIONS to whatsApp)
+    }
+
     private val authenticatedClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .withTimeouts()
+            .addInterceptor(DeviceAccessInterceptor(::deviceAccess))
             .addInterceptor(
                 AuthInterceptor(
                     tokenStore = tokens(),

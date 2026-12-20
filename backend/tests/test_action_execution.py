@@ -239,7 +239,9 @@ def _intent(**overrides: Any) -> dict[str, Any]:
     return base | overrides
 
 
-async def test_unknown_person_gets_a_question_not_a_card(test_session, user) -> None:
+async def test_unknown_person_gets_a_question_not_a_card(
+    test_session, user, google_account
+) -> None:
     context, card = await CommunicationService.propose_meeting(
         _intent(people=["Rahul"]), str(user.id), test_session, "Asia/Kolkata"
     )
@@ -248,7 +250,9 @@ async def test_unknown_person_gets_a_question_not_a_card(test_session, user) -> 
     assert "Nothing has been scheduled" in context
 
 
-async def test_person_seen_in_email_is_invited_by_that_address(test_session, user) -> None:
+async def test_person_seen_in_email_is_invited_by_that_address(
+    test_session, user, google_account
+) -> None:
     test_session.add(
         CommunicationItem(
             user_id=str(user.id),
@@ -268,7 +272,9 @@ async def test_person_seen_in_email_is_invited_by_that_address(test_session, use
     assert card["parameters"]["attendees"] == ["rahul.verma@example.com"]
 
 
-async def test_typed_address_answers_for_the_named_person(test_session, user) -> None:
+async def test_typed_address_answers_for_the_named_person(
+    test_session, user, google_account
+) -> None:
     _context, card = await CommunicationService.propose_meeting(
         _intent(people=["Rahul"], attendees=["rahul@example.com"]),
         str(user.id),
@@ -278,7 +284,9 @@ async def test_typed_address_answers_for_the_named_person(test_session, user) ->
     assert card["parameters"]["attendees"] == ["rahul@example.com"]
 
 
-async def test_calendar_event_has_its_length_and_no_meet_link(test_session, user) -> None:
+async def test_calendar_event_has_its_length_and_no_meet_link(
+    test_session, user, google_account
+) -> None:
     context, card = await CommunicationService.propose_meeting(
         _intent(kind="event", title="Study", duration_minutes=180),
         str(user.id),
@@ -293,7 +301,7 @@ async def test_calendar_event_has_its_length_and_no_meet_link(test_session, user
     assert "AWAITING CONFIRMATION" in context
 
 
-async def test_missing_time_asks_for_it(test_session, user) -> None:
+async def test_missing_time_asks_for_it(test_session, user, google_account) -> None:
     context, card = await CommunicationService.propose_meeting(
         _intent(date="aaj", time=None), str(user.id), test_session, "Asia/Kolkata"
     )
@@ -581,7 +589,8 @@ async def test_persona_never_told_to_claim_or_refuse_actions(test_session) -> No
     assert "Schedule the meeting with requested date, time, and invited participants" not in prompt
     assert "you cannot set, change or" not in prompt
     assert "Never tell them to set it themselves" in prompt
-    assert "never say a meeting is scheduled" in prompt
+    assert 'never say "done"' in prompt
+    assert "Never mention them, their names" in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -650,7 +659,9 @@ async def test_answers_are_read_from_the_conversation(test_session, user) -> Non
     assert text == "meeting rakh do Rahul ke saath kal 4 baje sirf mere liye"
 
 
-async def test_just_me_skips_the_invite_and_makes_the_card(test_session, user) -> None:
+async def test_just_me_skips_the_invite_and_makes_the_card(
+    test_session, user, google_account
+) -> None:
     intent = parse_meeting_request("meeting rakh do Rahul ke saath kal 4 baje sirf mere liye")
     assert intent["no_invite"] is True
     _context, card = await CommunicationService.propose_meeting(
@@ -660,7 +671,7 @@ async def test_just_me_skips_the_invite_and_makes_the_card(test_session, user) -
     assert card["parameters"]["attendees"] == []
 
 
-async def test_everything_missing_is_asked_in_one_go(test_session, user) -> None:
+async def test_everything_missing_is_asked_in_one_go(test_session, user, google_account) -> None:
     context, card = await CommunicationService.propose_meeting(
         _intent(date=None, time=None, people=["Rahul"]), str(user.id), test_session, "Asia/Kolkata"
     )
@@ -669,3 +680,76 @@ async def test_everything_missing_is_asked_in_one_go(test_session, user) -> None
     assert "the email address of 'Rahul'" in context
     assert "Ask for ALL of these together" in context
     assert "keep asking until you have everything" in context
+
+
+async def test_without_google_raghvi_says_connect_instead_of_a_card(test_session, user) -> None:
+    context, card = await CommunicationService.propose_meeting(
+        _intent(kind="event", title="Study"), str(user.id), test_session, "Asia/Kolkata"
+    )
+    assert card is None
+    assert "[CALENDAR: NOT CONNECTED]" in context
+    assert "Settings → Connected accounts" in context
+    assert "The user asked for: 'Study' tomorrow 4 pm" in context
+    assert "Nothing has been done" in context
+
+
+async def test_meeting_without_google_asks_to_connect_first(test_session, user) -> None:
+    """Even with invitees, nothing is collected or proposed until Google is connected."""
+    context, card = await CommunicationService.propose_meeting(
+        _intent(time=None, attendees=["rahul@example.com"]),
+        str(user.id),
+        test_session,
+        "Asia/Kolkata",
+    )
+    assert card is None
+    assert "[CALENDAR: NOT CONNECTED]" in context
+    assert "do not ask for other details" in context
+
+
+async def test_email_questions_without_an_account_say_connect(
+    client, auth_headers, monkeypatch
+) -> None:
+    import app.services.ai.providers.gemini as gemini_module
+
+    seen: dict[str, str] = {}
+
+    class _Gemini:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def send_message(self, messages, system_prompt, max_tokens=800, temperature=0.7):
+            seen["prompt"] = system_prompt
+            return "<voice_text>ok</voice_text><chat_text>ok</chat_text>", 1
+
+    monkeypatch.setattr(gemini_module, "GeminiAdapter", _Gemini)
+    resp = await client.post(
+        "/chat/live-gemini-voice",
+        json={"message": "check my unread emails"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert "[EMAIL: NOT CONNECTED]" in seen["prompt"]
+    assert "No new or unread emails found" not in seen["prompt"]
+
+
+async def test_failed_lookup_is_reported_not_guessed(test_session, user, monkeypatch) -> None:
+    from app.api.chat import _resolve_comm_context
+
+    await_has_account = AsyncMock(return_value=True)
+    monkeypatch.setattr("app.services.account_status.has_email_account", await_has_account)
+    monkeypatch.setattr(
+        CommunicationService, "get_emails", AsyncMock(side_effect=RuntimeError("db down"))
+    )
+    context, card = await _resolve_comm_context("check my emails", str(user.id), user, test_session)
+    assert card is None
+    assert "LOOKUP FAILED" in context
+
+
+def test_plain_event_does_not_ask_for_invitees() -> None:
+    proposal = ActionProposal(
+        action_type="schedule_meeting",
+        description="Add 'Study' to your calendar.",
+        parameters={"attendees": [], "conference": False},
+    )
+    context = CommunicationService.meeting_awaiting_confirmation_context(proposal)
+    assert "email address" not in context

@@ -246,7 +246,18 @@ class CommunicationService:
         seen, gets a question instead of a card.
         """
         from app.core.config import get_settings
+        from app.services.account_status import (
+            calendar_not_connected_context,
+            has_google_calendar,
+        )
         from app.services.calendar_commands import find_contact_emails
+
+        # Without Google Calendar nothing can be scheduled, so say that first instead of
+        # collecting details for something that can't happen yet.
+        if not await has_google_calendar(user_id, session):
+            title = intent.get("title") or "an event"
+            when = " ".join(p for p in (intent.get("date"), intent.get("time")) if p)
+            return calendar_not_connected_context(f"'{title}' {when}".strip()), None
 
         # Everything still missing is gathered first, so Raghvi asks for all of it at once.
         missing: list[str] = []
@@ -728,13 +739,16 @@ class CommunicationService:
             "[COMMUNICATION STATUS: MEETING AWAITING CONFIRMATION]",
             f"Proposed: {proposal.description}",
             "Nothing has been scheduled and no invitation has been sent yet. Tell the user the "
-            "proposed day and time and ask them to confirm it on the card. Do not say it is "
-            "scheduled, do not say invites were sent, and do not make up a meeting link.",
+            "proposed day and time and that the card is ready for them to confirm (e.g. 'card "
+            "bana diya hai, confirm kar do'). Do not say it is done, set or scheduled, do not "
+            "say invites were sent, and do not make up a meeting link.",
         ]
-        if not any("@" in a for a in params.get("attendees", [])):
+        if params.get("conference", True) and not any(
+            "@" in a for a in params.get("attendees", [])
+        ):
             lines.append(
-                "No attendee email address was given, so only the user's own calendar event "
-                "would be created. Ask for the email address of anyone they want to invite."
+                "Nobody is invited, so only the user's own calendar event will be created. "
+                "If they want to invite someone, they can tell you the email address."
             )
         return "\n".join(lines)
 
