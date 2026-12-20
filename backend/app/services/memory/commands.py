@@ -265,13 +265,15 @@ async def _forget(user_id: str, content: str, session: AsyncSession) -> MemoryCo
 
 
 async def handle_memory_command(
-    user_id: str, message: str, session: AsyncSession
+    user_id: str, message: str, session: AsyncSession, command: MemoryCommand | None = None
 ) -> MemoryCommandResult | None:
     """Carry out an explicit remember/forget request, committed before Raghvi replies.
 
-    Returns None when the message isn't such a request.
+    ``command`` is the request already understood from the message; without it the
+    message is parsed here. Returns None when the message isn't such a request.
     """
-    command = parse_memory_command(message)
+    if command is None:
+        command = parse_memory_command(message)
     if command is None:
         return None
     if command.action == "remember":

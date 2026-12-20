@@ -127,6 +127,12 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash"
     gemini_timeout_seconds: int = 15
+    # Understanding requests: Gemini reads each message (with the last few turns) and says
+    # what the user wants done. When it is off, unreachable or slow, the built-in pattern
+    # parsers are used instead, so chat never stops working.
+    request_understanding_enabled: bool = True
+    request_understanding_model: str = "gemini-flash-lite-latest"  # empty: gemini_model
+    request_understanding_timeout_seconds: float = 6.0
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     groq_timeout_seconds: int = 15

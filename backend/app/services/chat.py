@@ -150,11 +150,18 @@ class ChatService:
         # Database session queries executed sequentially to maintain session safety
         conversation = await ChatService.get_or_create_conversation(user_id, session)
 
-        # An explicit "remember ..." / "forget ..." is carried out and committed before
-        # retrieval and before the reply, so the reply can only report what happened.
-        from app.services.memory.commands import handle_memory_command
+        # Work out what the message asks Raghvi to do, and do it, before the reply: an
+        # explicit "remember ..." is committed before retrieval, and the reply can only
+        # report what really happened (the context block) or offer a card to confirm.
+        from app.services.calendar_service import timezone_for
+        from app.services.turn_requests import carry_out, understand_turn
 
-        memory_result = await handle_memory_command(str(user_id), user_message_content, session)
+        timezone = await timezone_for(str(user_id), session)
+        turn = await understand_turn(user_message_content, str(user_id), session, timezone)
+        turn_outcome = await carry_out(turn, user_message_content, str(user_id), session, timezone)
+        memory_result = turn_outcome.memory
+        comm_context_str = turn_outcome.context
+        action_proposal = turn_outcome.action
 
         retriever = get_retriever(top_k=9)
         relevant_memories = await retriever.retrieve(
@@ -182,136 +189,6 @@ class ChatService:
             f"{len(active_tasks)} active tasks, "
             f"research={bool(research_resp and research_resp.performed_search)}"
         )
-
-        # Autonomous Communication Context (Email, WhatsApp, Meetings)
-        from app.services.calendar_commands import (
-            CALENDAR_LOOKUP_FAILED,
-            parse_calendar_command,
-            resolve_calendar_command,
-        )
-        from app.services.command_text import command_text_for
-        from app.services.communication_service import CommunicationService
-        from app.services.device_commands import parse_device_command
-        from app.services.whatsapp_commands import (
-            parse_whatsapp_command,
-            resolve_whatsapp_command,
-        )
-
-        # A short answer to Raghvi's question ("subah", "kal 4 baje") completes the
-        # user's previous request; otherwise this is the message itself.
-        command_source = await command_text_for(user_message_content, str(user_id), session)
-
-        # Alarms/timers run on the phone; recognise them first so a phrase like
-        # "alarm for the meeting" is not mistaken for scheduling a meeting.
-        device_command = parse_device_command(command_source)
-        # Changes to existing events come before WhatsApp and new meetings, so
-        # "reschedule my meeting" is not read as scheduling a new one.
-        calendar_command = None if device_command else parse_calendar_command(command_source)
-        whatsapp_command = (
-            None if device_command or calendar_command else parse_whatsapp_command(command_source)
-        )
-        comm_intent = (
-            None
-            if device_command or calendar_command or whatsapp_command
-            else CommunicationService.parse_communication_intent(command_source)
-        )
-        comm_context_str = device_command.prompt_context() if device_command else None
-        action_proposal = device_command.action_dict() if device_command else None
-        if calendar_command:
-            try:
-                comm_context_str, action_proposal = await resolve_calendar_command(
-                    calendar_command, str(user_id), session
-                )
-            except Exception:
-                logger.exception(f"Calendar lookup failed for user {user_id}")
-                comm_context_str = CALENDAR_LOOKUP_FAILED
-        if whatsapp_command:
-            try:
-                comm_context_str, action_proposal = await resolve_whatsapp_command(
-                    whatsapp_command, str(user_id), session
-                )
-            except Exception as e:
-                # Say so rather than let the reply guess at messages it never saw.
-                logger.warning(f"WhatsApp lookup failed for user {user_id}: {e}")
-                comm_context_str = (
-                    "[WHATSAPP: LOOKUP FAILED] Tell the user you couldn't check WhatsApp "
-                    "messages right now. Do not guess or claim anything was sent."
-                )
-
-        if comm_intent:
-            from app.services.account_status import (
-                COMMUNICATION_LOOKUP_FAILED,
-                EMAIL_NOT_CONNECTED,
-                has_email_account,
-            )
-
-            try:
-                intent_type = comm_intent.get("type")
-                if intent_type in ("check_email", "reply_email") and not await has_email_account(
-                    str(user_id), session
-                ):
-                    # Without a connected account, "no emails" would be a guess, not a fact.
-                    comm_context_str = EMAIL_NOT_CONNECTED
-                elif intent_type == "check_email":
-                    from app.services.calendar_service import timezone_for
-                    from app.services.email_lookup import check_email_context
-
-                    comm_context_str = await check_email_context(
-                        comm_intent,
-                        str(user_id),
-                        session,
-                        await timezone_for(str(user_id), session),
-                    )
-                elif intent_type == "reply_email":
-                    acc_label = comm_intent.get("account_label")
-                    emails = await CommunicationService.get_emails(
-                        user_id=str(user_id),
-                        account_label_query=acc_label,
-                        limit=1,
-                        session=session,
-                    )
-                    if emails:
-                        target = emails[0]
-                        thread = await CommunicationService.get_email_thread(
-                            user_id=str(user_id),
-                            email_id=target.id,
-                            session=session,
-                        )
-                        draft = CommunicationService.draft_human_email_reply(
-                            target_email=target,
-                            thread=thread,
-                            user_instructions=comm_intent.get("query"),
-                        )
-                        comm_context_str = (
-                            f"[COMMUNICATION STATUS: EMAIL REPLY DRAFTED]\n"
-                            f"Account: {target.account_label or 'Default'} ({target.recipient})\n"
-                            f"Email from: {target.sender_name} <{target.sender}>\n"
-                            f"Subject: {target.subject}\n"
-                            f"Original content: {target.body}\n"
-                            f"Prepared completely human reply:\n{draft}\n"
-                            f"Action: Tell user what was asked and what you are replying."
-                        )
-                    else:
-                        comm_context_str = "[COMMUNICATION STATUS: No email found to reply to]"
-
-                elif intent_type == "schedule_meeting":
-                    from app.services.calendar_service import timezone_for
-
-                    # Same card as live chat: the user confirms before invites go out.
-                    (
-                        comm_context_str,
-                        action_proposal,
-                    ) = await CommunicationService.propose_meeting(
-                        comm_intent,
-                        str(user_id),
-                        session,
-                        await timezone_for(str(user_id), session),
-                    )
-            except Exception:
-                logger.exception(f"Communication processing error for user {user_id}")
-                # Tell the reply it failed, so it can't fill the gap with a guess.
-                comm_context_str = COMMUNICATION_LOOKUP_FAILED
-                action_proposal = None
 
         # OPTIMIZATION 2: Build system prompt (with memories, tasks, research & comms)
         system_prompt = await build_system_prompt(

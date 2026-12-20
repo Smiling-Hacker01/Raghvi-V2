@@ -1,7 +1,7 @@
 """Chat endpoints."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -21,7 +21,7 @@ from app.schemas.chat import (
     ConversationResponse,
 )
 from app.services.chat import ChatService
-from app.services.memory.commands import MemoryCommandResult, handle_memory_command
+from app.services.memory.commands import MemoryCommandResult
 
 logger = logging.getLogger(__name__)
 
@@ -451,144 +451,15 @@ async def _live_reply(messages: list[dict[str, str]], system_prompt: str) -> str
     return reply
 
 
-async def _lookup_status(msg: str, user_id: str, session: AsyncSession) -> str | None:
-    """What Raghvi is about to look at ("Checking your mail"), or None
-    when nothing slow is looked up. Parsers only, in the same order as
-    _resolve_comm_context; no network calls."""
-    from app.services.calendar_commands import parse_calendar_command
-    from app.services.command_text import command_text_for
-    from app.services.communication_service import CommunicationService
-    from app.services.device_commands import parse_device_command
-    from app.services.whatsapp_commands import parse_whatsapp_command
+async def _understand_live_turn(
+    msg: str, user_id: str, current_user: User, session: AsyncSession
+) -> tuple[Any, str]:
+    """What this live message asks Raghvi to do, and the user's timezone."""
+    from app.services.calendar_service import user_timezone
+    from app.services.turn_requests import understand_turn
 
-    text = await command_text_for(msg, user_id, session)
-    if parse_device_command(text):
-        return None
-    if parse_calendar_command(text):
-        return "Checking your calendar"
-    if parse_whatsapp_command(text):
-        return None
-    intent = CommunicationService.parse_communication_intent(text)
-    if intent and intent.get("type") in ("check_email", "reply_email"):
-        return "Checking your mail"
-    if intent and intent.get("type") == "schedule_meeting":
-        return "Checking your calendar"
-    return None
-
-
-async def _resolve_comm_context(
-    msg: str,
-    user_id: str,
-    current_user: User,
-    session: AsyncSession,
-) -> tuple[str | None, dict | None]:
-    """Detect an email/WhatsApp/meeting intent in the message and gather context.
-
-    Returns (communication_context, action_proposal_dict); (None, None) when the
-    message is not a communication command or the lookup fails.
-    """
-    from app.services.command_text import command_text_for
-    from app.services.communication_service import CommunicationService
-    from app.services.device_commands import parse_device_command
-
-    # A short answer to Raghvi's question ("subah", "kal 4 baje") completes the request.
-    msg = await command_text_for(msg, user_id, session)
-
-    # Alarms/timers run on the phone (Clock app); the app executes the device action.
-    device_command = parse_device_command(msg)
-    if device_command:
-        return device_command.prompt_context(), device_command.action_dict()
-
-    from app.services.calendar_commands import (
-        CALENDAR_LOOKUP_FAILED,
-        parse_calendar_command,
-        resolve_calendar_command,
-    )
-
-    calendar_command = parse_calendar_command(msg)
-    if calendar_command:
-        try:
-            return await resolve_calendar_command(calendar_command, user_id, session)
-        except Exception:
-            logger.exception("Calendar lookup failed in live voice")
-            return CALENDAR_LOOKUP_FAILED, None
-
-    from app.services.whatsapp_commands import parse_whatsapp_command, resolve_whatsapp_command
-
-    whatsapp_command = parse_whatsapp_command(msg)
-    if whatsapp_command:
-        try:
-            return await resolve_whatsapp_command(whatsapp_command, user_id, session)
-        except Exception as e:
-            logger.warning(f"WhatsApp lookup failed in live voice: {e}")
-            return (
-                "[WHATSAPP: LOOKUP FAILED] Tell the user you couldn't check WhatsApp "
-                "messages right now. Do not guess or claim anything was sent.",
-                None,
-            )
-
-    comm_intent = CommunicationService.parse_communication_intent(msg)
-    if not comm_intent:
-        return None, None
-
-    from app.services.account_status import (
-        COMMUNICATION_LOOKUP_FAILED,
-        EMAIL_NOT_CONNECTED,
-        has_email_account,
-    )
-
-    comm_context: str | None = None
-    action_proposal_dict: dict | None = None
-    db_sess = session
-    u_id = user_id
-    try:
-        itype = comm_intent.get("type")
-        if itype in ("check_email", "reply_email") and not await has_email_account(u_id, db_sess):
-            # Without a connected account, "no emails" would be a guess, not a fact.
-            comm_context = EMAIL_NOT_CONNECTED
-        elif itype == "check_email":
-            from app.services.calendar_service import user_timezone
-            from app.services.email_lookup import check_email_context
-
-            comm_context = await check_email_context(
-                comm_intent, u_id, db_sess, user_timezone(current_user)
-            )
-
-        elif itype == "reply_email":
-            emails = await CommunicationService.get_emails(user_id=u_id, limit=1, session=db_sess)
-            if emails:
-                target = emails[0]
-                thread = await CommunicationService.get_email_thread(
-                    user_id=u_id, email_id=target.id, session=db_sess
-                )
-                draft = CommunicationService.draft_human_email_reply(
-                    target_email=target,
-                    thread=thread,
-                    user_instructions=comm_intent.get("query"),
-                )
-                comm_context = f"Prepared email reply to {target.sender_name}: '{draft}'"
-                action_proposal_dict = {
-                    "action_type": "draft_email",
-                    "parameters": {
-                        "recipient": target.sender,
-                        "subject": f"Re: {target.subject}",
-                        "body": draft,
-                    },
-                    "description": f"Reply to {target.sender_name}",
-                }
-
-        elif itype == "schedule_meeting":
-            from app.services.calendar_service import user_timezone
-
-            comm_context, action_proposal_dict = await CommunicationService.propose_meeting(
-                comm_intent, u_id, db_sess, user_timezone(current_user)
-            )
-    except Exception:
-        logger.exception("Error checking communication context in live voice")
-        # Tell the reply it failed, so it can't fill the gap with a guess.
-        return COMMUNICATION_LOOKUP_FAILED, None
-
-    return comm_context, action_proposal_dict
+    timezone = user_timezone(current_user)
+    return await understand_turn(msg, user_id, session, timezone), timezone
 
 
 async def _enqueue_extraction(
@@ -701,13 +572,14 @@ async def live_gemini_voice(
     sidecar_url = (settings.indicf5_endpoint_url or "").rstrip("/")
 
     memory_result = None
+    comm_context, action_proposal_dict = None, None
     if request.mode != "translate":
-        comm_context, action_proposal_dict = await _resolve_comm_context(
-            msg, user_id, current_user, session
-        )
-        memory_result = await handle_memory_command(user_id, msg, session)
-    else:
-        comm_context, action_proposal_dict = None, None
+        from app.services.turn_requests import carry_out
+
+        turn, timezone = await _understand_live_turn(msg, user_id, current_user, session)
+        outcome = await carry_out(turn, msg, user_id, session, timezone)
+        comm_context, action_proposal_dict = outcome.context, outcome.action
+        memory_result = outcome.memory
 
     system_prompt = await _build_live_system_prompt(
         request.mode,
@@ -892,16 +764,15 @@ async def live_gemini_voice_stream(
     user_id = str(current_user.id)
     is_translate = request.mode == "translate"
 
-    async def prepare_turn():
+    async def prepare_turn(turn: Any, timezone: str | None):
         """(action_proposal, memory_result, system_prompt) for this turn."""
         memory = None
-        if not is_translate:
-            comm_context, proposal = await _resolve_comm_context(
-                msg, user_id, current_user, session
-            )
-            memory = await handle_memory_command(user_id, msg, session)
-        else:
-            comm_context, proposal = None, None
+        comm_context, proposal = None, None
+        if turn is not None:
+            from app.services.turn_requests import carry_out
+
+            outcome = await carry_out(turn, msg, user_id, session, timezone)
+            comm_context, proposal, memory = outcome.context, outcome.action, outcome.memory
         prompt = await _build_live_system_prompt(
             request.mode,
             msg,
@@ -912,15 +783,9 @@ async def live_gemini_voice_stream(
         )
         return proposal, memory, prompt
 
-    # When Raghvi has to look something up first (mail, calendar), the stream opens at
-    # once with a status event so the app shows what she is doing while she looks.
-    # Otherwise context + prompt are resolved up front, so any failure is a normal HTTP
-    # error (not a half-open event stream).
-    lookup_status = None if is_translate else await _lookup_status(msg, user_id, session)
-    if lookup_status is None:
-        action_proposal_dict, memory_result, system_prompt = await prepare_turn()
-    else:
-        action_proposal_dict, memory_result, system_prompt = None, None, ""
+    # The stream opens at once; understanding the request and looking things up happen
+    # inside it, with a status event ("Checking your mail") while Raghvi looks.
+    action_proposal_dict, memory_result, system_prompt = None, None, ""
 
     conversation = None
     if not is_translate:
@@ -947,15 +812,18 @@ async def live_gemini_voice_stream(
     async def event_generator():
         nonlocal action_proposal_dict, memory_result, system_prompt
         yield _sse("meta", {"user_message": msg})
-        if lookup_status is not None:
-            yield _sse("status", {"text": lookup_status})
-            try:
-                action_proposal_dict, memory_result, system_prompt = await prepare_turn()
-            except Exception:
-                logger.exception("Live turn lookup failed")
-                # A memory command may already have run: the app must not resend it.
-                yield _sse("error", {"detail": LIVE_REPLY_FAILED, "retryable": False})
-                return
+        try:
+            turn, timezone = None, None
+            if not is_translate:
+                turn, timezone = await _understand_live_turn(msg, user_id, current_user, session)
+                if turn.status:
+                    yield _sse("status", {"text": turn.status})
+            action_proposal_dict, memory_result, system_prompt = await prepare_turn(turn, timezone)
+        except Exception:
+            logger.exception("Live turn lookup failed")
+            # A memory command may already have run: the app must not resend it.
+            yield _sse("error", {"detail": LIVE_REPLY_FAILED, "retryable": False})
+            return
 
         streamer = SpokenSentenceStreamer(use_tags=not is_translate)
 

@@ -733,16 +733,17 @@ async def test_email_questions_without_an_account_say_connect(
 
 
 async def test_failed_lookup_is_reported_not_guessed(test_session, user, monkeypatch) -> None:
-    from app.api.chat import _resolve_comm_context
+    from app.services.turn_requests import carry_out, understand_turn
 
     await_has_account = AsyncMock(return_value=True)
     monkeypatch.setattr("app.services.account_status.has_email_account", await_has_account)
     monkeypatch.setattr(
         CommunicationService, "get_emails", AsyncMock(side_effect=RuntimeError("db down"))
     )
-    context, card = await _resolve_comm_context("check my emails", str(user.id), user, test_session)
-    assert card is None
-    assert "LOOKUP FAILED" in context
+    turn = await understand_turn("check my emails", str(user.id), test_session, "UTC")
+    outcome = await carry_out(turn, "check my emails", str(user.id), test_session, "UTC")
+    assert outcome.action is None
+    assert "LOOKUP FAILED" in outcome.context
 
 
 def test_plain_event_does_not_ask_for_invitees() -> None:
