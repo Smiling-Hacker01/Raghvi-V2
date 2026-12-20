@@ -27,6 +27,9 @@ class VoiceInputManager(private val context: Context) {
     val inputState: StateFlow<VoiceInputState> = _inputState.asStateFlow()
 
     var onResultListener: ((fullText: String, detectedWakeWord: String?, command: String) -> Unit)? = null
+
+    /** Called with the SpeechRecognizer error code when a session ends without a result. */
+    var onErrorListener: ((code: Int) -> Unit)? = null
     var isContinuous: Boolean = false
     private var activeLanguage: String = "hi-IN"
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -82,6 +85,7 @@ class VoiceInputManager(private val context: Context) {
                 _inputState.update {
                     it.copy(isListening = false, rmsLevel = 0f, error = errorMsg)
                 }
+                onErrorListener?.invoke(error)
 
                 // A busy/client error means the recognizer is in a bad state; recreate it
                 // so continuous listening doesn't get permanently stuck.
@@ -102,7 +106,10 @@ class VoiceInputManager(private val context: Context) {
             override fun onResults(results: Bundle?) {
                 _inputState.update { it.copy(isListening = false, rmsLevel = 0f) }
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim() ?: return
+                val spoken = matches?.firstOrNull()?.trim() ?: run {
+                    onErrorListener?.invoke(SpeechRecognizer.ERROR_NO_MATCH)
+                    return
+                }
 
                 val detection = WakePhraseDetector.detect(spoken)
                 val command = if (detection.isDetected && detection.remainingCommand.isNotBlank()) {
@@ -148,6 +155,10 @@ class VoiceInputManager(private val context: Context) {
         if (speechRecognizer == null) {
             initRecognizer()
         }
+        if (speechRecognizer == null) {
+            onErrorListener?.invoke(SpeechRecognizer.ERROR_CLIENT)
+            return
+        }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -165,6 +176,7 @@ class VoiceInputManager(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start speech recognition", e)
             _inputState.update { it.copy(isListening = false, error = "Voice input isn't available right now.") }
+            onErrorListener?.invoke(SpeechRecognizer.ERROR_CLIENT)
             scheduleRestart(1000)
         }
     }

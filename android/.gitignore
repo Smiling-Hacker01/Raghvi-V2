@@ -15,3 +15,6 @@
 local.properties
 
 .kotlin/
+
+# "Hey Raghvi" keyword files are tied to a Picovoice account; keep them out of git.
+app/src/main/assets/wakeword/*.ppn

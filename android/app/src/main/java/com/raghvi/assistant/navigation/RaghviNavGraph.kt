@@ -27,6 +27,7 @@ import com.raghvi.assistant.ui.subscription.PaywallScreen
 import com.raghvi.assistant.ui.tasks.TasksScreen
 import com.raghvi.assistant.ui.today.TodayScreen
 import com.raghvi.assistant.ui.welcome.WelcomeScreen
+import com.raghvi.assistant.voice.wake.WakeWord
 
 object RaghviDestinations {
     const val SPLASH = "splash"
@@ -57,6 +58,8 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
 
     DisposableEffect(navController) {
         ApiClient.onAuthenticationRequired = {
+            // Signed out by the server: nothing to listen for until the user signs in again.
+            WakeWord.stop(context.applicationContext)
             mainHandler.post {
                 navController.navigate(RaghviDestinations.LOGIN) {
                     popUpTo(navController.graph.id) { inclusive = true }
@@ -145,6 +148,9 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
         }
 
         fun logout() {
+            // Hands-free belongs to the signed-in user; switch it off with them.
+            WakeWord.setEnabled(context, false)
+            WakeWord.stop(context)
             ApiClient.tokens().clearTokens()
             navController.navigate(RaghviDestinations.LOGIN) {
                 popUpTo(navController.graph.id) { inclusive = true }
@@ -208,6 +214,8 @@ fun RaghviNavGraph(modifier: Modifier = Modifier) {
                     navController.navigate(RaghviDestinations.INTEGRATIONS)
                 },
                 onAccountDeleted = {
+                    WakeWord.setEnabled(context, false)
+                    WakeWord.stop(context)
                     navController.navigate(RaghviDestinations.LOGIN) {
                         popUpTo(navController.graph.id) { inclusive = true }
                     }

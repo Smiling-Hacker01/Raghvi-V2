@@ -24,6 +24,15 @@ import com.raghvi.assistant.ui.theme.RaghviAIAssistantTheme
 import kotlin.system.exitProcess
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        // The app is in the foreground now, the only time Android lets a microphone service
+        // start: bring "Hey Raghvi" back if the user had it on.
+        com.raghvi.assistant.voice.wake.WakeWord.startIfEnabled(this)
+        androidx.core.app.NotificationManagerCompat.from(this)
+            .cancel(com.raghvi.assistant.voice.wake.WakeWordBootReceiver.NOTIFICATION_ID)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashReporter()

@@ -1,7 +1,7 @@
 # ADR-015 — Wake-Word Engine and Audio Focus
 
-**Status:** Proposed — deferred (engine not chosen)
-**Date:** 2026-12-19
+**Status:** Accepted — Porcupine (2026-12-20)
+**Date:** 2026-12-19, decided 2026-12-20
 **Decision Owners:** Vishal Singh Kushwaha
 **Related Documents:**
 
@@ -120,8 +120,42 @@ Keeping `SpeechRecognizer` cannot meet the "don't interrupt media" requirement.
 
 ---
 
-## Interim state
+## Decision (2026-12-20)
 
-Wake-phrase activation stays as it is and is off unless the user enables it on the Privacy
-screen. Users who see media interruptions should keep it off and use the in-app mic button,
-which runs a single recognition session on demand.
+Porcupine 4 (`ai.picovoice:porcupine-android:4.0.2`), as recommended above.
+
+### What was built
+
+* `voice/wake/WakeSession` is the state machine: Off, Listening, Capturing, Processing, Speaking,
+  MicBusy, Retrying and Unavailable. Only Listening and MicBusy run the engine. A wake hit while
+  capturing, thinking or speaking is ignored, and so is one while Raghvi's own voice is playing.
+* `PorcupineWakeWordEngine` reads the mic through Picovoice's `VoiceProcessor` (a plain
+  `AudioRecord`). It requests no audio focus, so media keeps playing while it listens.
+* On a wake hit the engine stops and a short tone plays. `ReplyAudioFocus` takes
+  `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, and one `SpeechRecognizer` session captures the command.
+  The reply plays with `USAGE_ASSISTANT` under the same focus, which is released at the end.
+* Recovery: runtime errors retry with backoff (2 s doubling to 60 s). A rejected or over-limit
+  AccessKey, or an incompatible keyword file, stops with the reason shown in settings. A
+  silenced capture (another app on the mic) shows as MicBusy and resumes on its own.
+* The on/off choice is stored on the phone. Opening the app starts listening if it's on and
+  you're signed in. After a reboot or update, a "tap to resume" notification is posted,
+  because Android doesn't let a microphone service start from the background. Logging out
+  turns it off.
+* Every action from the background is a tap-to-continue notification (PR #95).
+
+### Setup (per machine, never committed)
+
+1. **AccessKey:** create it in the Picovoice Console. Add `picovoice.accessKey=...` to
+   `android/local.properties`, or set `PICOVOICE_ACCESS_KEY` in CI.
+2. **Keyword:** train "Hey Raghvi" in the Console (English, platform **Android**, Porcupine
+   v4). Put the `.ppn` file in `android/app/src/main/assets/wakeword/`. Every `.ppn` file
+   there is loaded, so extra phrases can be added. The folder is git-ignored.
+
+Without both, the app builds normally and the setting says wake word isn't available.
+
+### Still to verify on a device
+
+The manual matrix in step 7: media playing while idle, during a wake hit and during a reply;
+screen off; battery saver; one OEM with aggressive battery management; the in-app mic while
+hands-free is on.
+
