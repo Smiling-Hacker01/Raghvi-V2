@@ -245,7 +245,7 @@ kubectl get hpa raghvi-backend-hpa -n raghvi
 
 | Secret | Frequency | Process |
 |--------|-----------|---------|
-| JWT_SECRET_KEY | Quarterly | Set the new key in Render and redeploy; every user signs in again (refresh tokens are signed with it) |
+| JWT_SECRET_KEY | Only on leak | Set the new key in Render and redeploy. Every user signs in again (refresh tokens are signed with it) **and must reconnect Google**: connected-account tokens are encrypted with a key derived from it |
 | AI Provider Keys | Quarterly | Update in Render → Environment; the service restarts |
 | Google OAuth client secret | Yearly or on leak | Create a new secret in Google Cloud, update Render; users stay connected |
 | Stripe Keys | Monthly | Update in Stripe Dashboard + secret manager |
