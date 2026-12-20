@@ -35,6 +35,13 @@ services:
         value: gemini
       - key: EMBEDDING_MODEL
         value: gemini-embedding-001
+      # Request understanding (what the user wants) runs on a light model so it
+      # stays fast and off the reply model's daily quota. Same as the code default.
+      - key: REQUEST_UNDERSTANDING_MODEL
+        value: gemini-flash-lite-latest
+      # Timezone for meetings, alarms and dates when a user hasn't set their own.
+      - key: MEETING_TIMEZONE
+        value: Asia/Kolkata
       # --- Secrets: set these in the Render dashboard (never committed) ---
       # Every key below is `sync: false`, so Render keeps them empty until you
       # fill them in the service's Environment tab. Leaving one empty simply
@@ -48,6 +55,10 @@ services:
         sync: false
       # Primary model + embeddings provider (required).
       - key: GEMINI_API_KEY
+        sync: false
+      # Reply model, e.g. gemini-flash-latest. Kept as a dashboard value so it can be
+      # switched (quota, cost) without a commit; empty uses the code default.
+      - key: GEMINI_MODEL
         sync: false
 
       # AI fallback providers (optional) ------------------------------------
@@ -72,6 +83,14 @@ services:
       - key: GOOGLE_OAUTH_CLIENT_SECRET
         sync: false
       - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+
+      # Account emails — Brevo (optional) ----------------------------------
+      # Password-reset emails go over Brevo's HTTPS API because Render's free
+      # tier blocks outbound SMTP. EMAIL_FROM is the sender address.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
         sync: false
 
       # Push notifications — FCM (optional) ---------------------------------
