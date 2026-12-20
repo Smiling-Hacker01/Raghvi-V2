@@ -353,16 +353,7 @@ private fun ChatTopBar(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     TopAppBar(
-        title = {
-            Column {
-                Text("Raghvi", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (isLiveVoice) "Live voice" else "Text chat",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
+        title = { Text("Raghvi", style = MaterialTheme.typography.titleLarge) },
         actions = {
             IconButton(onClick = onToggleAutoPlay) {
                 Icon(

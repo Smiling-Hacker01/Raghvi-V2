@@ -1,6 +1,18 @@
 package com.raghvi.assistant.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -80,21 +92,18 @@ fun SettingsScreen(
             contentPadding = PaddingValues(Spacing.screen),
             verticalArrangement = Arrangement.spacedBy(Spacing.lg)
         ) {
+            item(key = "profile") {
+                RaghviCard(padded = false) {
+                    ProfileHeader(
+                        name = profile?.let { it.name?.takeIf(String::isNotBlank) ?: it.username },
+                        email = profile?.email,
+                        failed = profileFailed,
+                        onClick = onOpenAccount
+                    )
+                }
+            }
             item(key = "main") {
                 RaghviCard(padded = false) {
-                    RaghviListRow(
-                        title = profile?.let { it.name?.takeIf(String::isNotBlank) ?: it.username }
-                            ?: "Account & privacy",
-                        supporting = when {
-                            profile != null -> "${profile?.email} · profile, voice, privacy"
-                            profileFailed -> "Profile, voice, privacy (couldn't load your details)"
-                            else -> "Profile, voice, privacy"
-                        },
-                        icon = Icons.Filled.Person,
-                        onClick = onOpenAccount,
-                        trailing = { Chevron() }
-                    )
-                    HorizontalDivider()
                     RaghviListRow(
                         title = "Connected accounts",
                         supporting = "Google calendar and email",
@@ -147,6 +156,62 @@ fun SettingsScreen(
                 TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+/** The signed-in person at the top of Settings; opens profile, voice and privacy. */
+@Composable
+private fun ProfileHeader(name: String?, email: String?, failed: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.screen, vertical = Spacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.lg)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            val initial = name?.trim()?.firstOrNull()?.uppercaseChar()
+            if (initial != null) {
+                Text(
+                    initial.toString(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            } else {
+                Icon(
+                    Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                name ?: "Your account",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                when {
+                    email != null -> email
+                    failed -> "Couldn't load your details"
+                    else -> "Profile, voice and privacy"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Chevron()
     }
 }
 
