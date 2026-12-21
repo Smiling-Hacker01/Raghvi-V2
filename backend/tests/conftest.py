@@ -37,6 +37,9 @@ for _name in (
     )
 ):
     os.environ[_name] = ""
+# Fixed for every run: webhooks are refused when these are empty.
+os.environ["STRIPE_WEBHOOK_SECRET"] = "test-stripe-webhook-secret"
+os.environ["RAZORPAY_WEBHOOK_SECRET"] = "test-razorpay-webhook-secret"
 
 from app.db.base import Base  # noqa: E402  (after the environment is cleaned)
 from app.models.subscription import SubscriptionPlan  # noqa: E402

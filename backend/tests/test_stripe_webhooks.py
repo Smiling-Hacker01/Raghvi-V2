@@ -5,16 +5,12 @@ import json
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.core.config import get_settings
 from app.main import app
-from app.payments.adapter_builder import reset_payment_provider
 
 
 @pytest.mark.asyncio
-async def test_stripe_webhook_signature_required(monkeypatch):
+async def test_stripe_webhook_signature_required():
     """Test that webhook requires valid signature."""
-    monkeypatch.setattr(get_settings(), "stripe_webhook_secret", "whsec_test")
-    reset_payment_provider()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/webhooks/stripe",
@@ -23,7 +19,6 @@ async def test_stripe_webhook_signature_required(monkeypatch):
 
         # Should fail without signature
         assert response.status_code == 400
-    reset_payment_provider()
 
 
 @pytest.mark.asyncio
