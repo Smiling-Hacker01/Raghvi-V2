@@ -49,9 +49,9 @@ async def seed_plans():
         {
             "id": "premium_annual",
             "name": "Raghvi Premium (Annual)",
-            "description": "All Premium features, billed yearly — 2 months free.",
+            "description": "All Premium features, billed yearly — save ₹589 a year.",
             "price_usd": 0.0,
-            "price_inr": 2990.0,
+            "price_inr": 2999.0,
             "billing_cycle": "yearly",
             "play_product_id": "raghvi_premium_annual",
             "max_custom_voices": 3,

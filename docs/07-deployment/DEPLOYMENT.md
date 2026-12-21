@@ -401,11 +401,20 @@ The plan catalog is seeded on every start by `backend/scripts/seed_subscriptions
 |---------|------|-----------------|--------------|
 | `free` | Free | ₹0 | — |
 | `premium_monthly` | Raghvi Premium (Monthly) | ₹299 | Google Play `raghvi_premium_monthly` |
-| `premium_annual` | Raghvi Premium (Annual) | ₹2990 | Google Play `raghvi_premium_annual` |
+| `premium_annual` | Raghvi Premium (Annual) | ₹2999 | Google Play `raghvi_premium_annual` |
 
 The Play Console is the source of truth for what users are charged. The older USD tiers
 (`pro`, `premium`, `platinum`) are deactivated by the seed. For Stripe or Razorpay, create matching
 products in their dashboards and map them (`RAZORPAY_PLAN_IDS`, `PAYMENT_PROVIDER_CONFIG`).
+
+**Razorpay**: Test and Live mode have separate keys, plans and webhooks. `RAZORPAY_PLAN_IDS` must
+hold plans created in the same mode (and account) as `RAZORPAY_KEY_ID`; otherwise checkout fails and
+the logs show "The ID provided is invalid or could not be found". To list the plans a key can see
+(curl asks for the secret):
+
+```bash
+curl -u <RAZORPAY_KEY_ID> https://api.razorpay.com/v1/plans
+```
 
 ### Webhook Endpoint
 

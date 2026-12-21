@@ -111,3 +111,47 @@ async def test_checkout_requires_mapped_plan():
             )
         )
     assert exc.value.code == "plan_not_mapped"
+
+
+async def test_checkout_failure_hides_the_provider_error(client, auth_headers, monkeypatch, caplog):
+    """The user gets a clear message; Razorpay's wording and code go to the logs."""
+    raw_error = "Razorpay API error: The ID provided is invalid or could not be found."
+
+    class FailingProvider:
+        provider_name = "razorpay"
+
+        async def create_checkout_session(self, request):
+            raise PaymentProviderError(raw_error, provider="razorpay", code="400")
+
+    monkeypatch.setattr("app.api.subscriptions.get_payment_provider", lambda: FailingProvider())
+    with caplog.at_level("ERROR", logger="app.api.subscriptions"):
+        res = await client.post(
+            "/subscriptions/upgrade",
+            json={
+                "plan_id": "pro",
+                "success_url": "https://app.example.test/success",
+                "cancel_url": "https://app.example.test/cancel",
+            },
+            headers=auth_headers,
+        )
+    assert res.status_code == 400
+    detail = res.json()["detail"]
+    assert "Razorpay" not in detail and "ID" not in detail
+    assert "haven't been charged" in detail
+    assert len(detail) <= 140  # the app only shows short server messages
+    assert raw_error in caplog.text and "plan=pro" in caplog.text
+
+
+def test_env_example_uses_the_real_plan_ids():
+    """The documented mapping keys must be plans that are actually sold."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    example = (root / ".env.example").read_text(encoding="utf-8")
+    seed = (root / "scripts" / "seed_subscriptions.py").read_text(encoding="utf-8")
+    mappings = [json.loads(m) for m in re.findall(r"^# (\{\"\w+\": .*\})$", example, re.M)]
+    assert len(mappings) == 2  # Razorpay and Google Play
+    for mapping in mappings:
+        assert set(mapping) == {"premium_monthly", "premium_annual"}
+        assert all(f'"id": "{plan_id}"' in seed for plan_id in mapping)
