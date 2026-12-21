@@ -122,7 +122,8 @@ show `ClientError 429` / `RESOURCE_EXHAUSTED`.
 #### SEV-2: Payment Webhook Failures
 
 1. Check the provider's dashboard (Stripe → Webhooks, Razorpay, Play Console RTDN) for failed deliveries
-2. Verify webhook secret matches
+2. Verify webhook secret matches. `503` and "webhook secret is not configured" in the logs mean
+   `RAZORPAY_WEBHOOK_SECRET` / `STRIPE_WEBHOOK_SECRET` is empty: set it, then let the provider retry
 3. Check backend logs for unhandled event types
 4. Replay failed events from Stripe Dashboard
 5. Post-incident: Add idempotency keys, improve error handling

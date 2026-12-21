@@ -137,6 +137,7 @@ class StripeProvider(PaymentProvider):
         self, payload: bytes, headers: Mapping[str, str]
     ) -> PaymentWebhookEvent:
         """Verify Stripe's signature and translate its event to app vocabulary."""
+        secret = self._require_webhook_secret()
         signature = headers.get("stripe-signature") or headers.get("Stripe-Signature")
         if not signature:
             raise PaymentProviderError(
@@ -149,7 +150,7 @@ class StripeProvider(PaymentProvider):
             event = stripe.Webhook.construct_event(
                 payload,
                 signature,
-                self.config.webhook_secret,
+                secret,
             )
         except stripe.error.SignatureVerificationError as exc:
             raise PaymentProviderError(
