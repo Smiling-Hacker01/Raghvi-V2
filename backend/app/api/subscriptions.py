@@ -122,6 +122,9 @@ async def get_my_subscription(
         ) from e
 
 
+CHECKOUT_FAILED = "We couldn't start the payment. You haven't been charged. Please try again later."
+
+
 @router.post("/upgrade", response_model=CheckoutSessionResponse)
 async def upgrade_subscription(
     request: CheckoutSessionRequest,
@@ -196,10 +199,13 @@ async def upgrade_subscription(
     except HTTPException:
         raise
     except PaymentProviderError as e:
-        logger.error(f"Payment error during upgrade: {e.provider}: {e}")
+        # The provider's wording is for us, not the user: it goes to the logs only.
+        logger.error(
+            f"Payment error during upgrade: {e.provider} plan={request.plan_id} code={e.code}: {e}"
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail=CHECKOUT_FAILED,
         ) from e
     except Exception as e:
         logger.error(f"Failed to upgrade subscription: {e}")
