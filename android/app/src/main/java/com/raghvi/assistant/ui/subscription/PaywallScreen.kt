@@ -165,6 +165,7 @@ fun PaywallScreen(
                     uiState.plans.forEach { plan ->
                         PlanCard(
                             plan = plan,
+                            saving = annualSaving(plan, uiState.plans),
                             isCurrent = plan.id == uiState.currentPlanId,
                             isSubmitting = uiState.submittingPlanId == plan.id,
                             enabled = uiState.submittingPlanId == null && !uiState.isPaidSubscriber,
@@ -235,12 +236,13 @@ private fun TrialBanner(daysRemaining: Int) {
 @Composable
 private fun PlanCard(
     plan: SubscriptionPlan,
+    saving: Long?,
     isCurrent: Boolean,
     isSubmitting: Boolean,
     enabled: Boolean,
     onSubscribe: () -> Unit
 ) {
-    val isAnnual = plan.billing_cycle.lowercase() in setOf("yearly", "annually", "annual", "year")
+    val isAnnual = plan.isAnnual
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -256,13 +258,13 @@ private fun PlanCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(plan.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (isAnnual) {
+                if (saving != null) {
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.primary
                     ) {
                         Text(
-                            "2 months free",
+                            "Save ₹$saving",
                             modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                             color = MaterialTheme.colorScheme.onPrimary,
                             style = MaterialTheme.typography.labelSmall,
@@ -287,9 +289,9 @@ private fun PlanCard(
                     modifier = Modifier.padding(bottom = Spacing.xs)
                 )
             }
-            if (isAnnual) {
+            monthlyEquivalent(plan)?.let { perMonth ->
                 Text(
-                    "Works out to ₹249/month",
+                    "Works out to about ₹$perMonth/month",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

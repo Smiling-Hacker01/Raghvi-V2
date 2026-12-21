@@ -401,7 +401,7 @@ The plan catalog is seeded on every start by `backend/scripts/seed_subscriptions
 |---------|------|-----------------|--------------|
 | `free` | Free | ₹0 | — |
 | `premium_monthly` | Raghvi Premium (Monthly) | ₹299 | Google Play `raghvi_premium_monthly` |
-| `premium_annual` | Raghvi Premium (Annual) | ₹2990 | Google Play `raghvi_premium_annual` |
+| `premium_annual` | Raghvi Premium (Annual) | ₹2999 | Google Play `raghvi_premium_annual` |
 
 The Play Console is the source of truth for what users are charged. The older USD tiers
 (`pro`, `premium`, `platinum`) are deactivated by the seed. For Stripe or Razorpay, create matching
