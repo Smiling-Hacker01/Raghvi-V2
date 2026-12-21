@@ -150,6 +150,7 @@ class RazorpayProvider(PaymentProvider):
         self, payload: bytes, headers: Mapping[str, str]
     ) -> PaymentWebhookEvent:
         """Verify the Razorpay HMAC-SHA256 signature and normalize the event."""
+        secret = self._require_webhook_secret().encode("utf-8")
         signature = headers.get("x-razorpay-signature") or headers.get("X-Razorpay-Signature")
         if not signature:
             raise PaymentProviderError(
@@ -157,9 +158,8 @@ class RazorpayProvider(PaymentProvider):
                 provider=self.provider_name,
                 code="missing_signature",
             )
-        secret = (self.config.webhook_secret or "").encode("utf-8")
         expected = hmac.new(secret, payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, signature):
+        if not hmac.compare_digest(expected.encode(), signature.encode()):
             raise PaymentProviderError(
                 "Invalid webhook signature",
                 provider=self.provider_name,

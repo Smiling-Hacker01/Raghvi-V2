@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.payments.adapter_builder import get_payment_provider
-from app.payments.base import PaymentProviderError
+from app.payments.base import WEBHOOK_NOT_CONFIGURED, PaymentProviderError
 from app.payments.webhook_service import PaymentWebhookService
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,13 @@ async def payment_webhook(
             request.headers,
         )
     except PaymentProviderError as exc:
+        if exc.code == WEBHOOK_NOT_CONFIGURED:
+            # Our mistake, not the sender's: a 5xx makes the provider deliver it again later.
+            logger.error("Rejected %s webhook: %s", provider_name, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Webhooks are not available",
+            ) from exc
         logger.warning("Rejected %s webhook: %s", provider_name, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

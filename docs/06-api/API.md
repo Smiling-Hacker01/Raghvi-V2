@@ -961,7 +961,8 @@ signature (or the Google Play RTDN token) and normalizes the event to `subscript
 `subscription.updated`, `subscription.deleted`, `payment.succeeded`, `payment.failed` or
 `checkout.completed`; subscriptions are updated from that.
 
-**Responses**: `200 OK`; `404` for an unregistered provider; `400` when verification fails.
+**Responses**: `200 OK`; `404` for an unregistered provider; `400` when verification fails;
+`503` when no Stripe or Razorpay webhook secret is set (nothing is processed).
 
 **Note**: point each provider's dashboard at `https://<your-domain>/webhooks/<provider_name>`.
 

@@ -5,6 +5,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+# PaymentProviderError.code when a webhook can't be checked because no secret is set.
+WEBHOOK_NOT_CONFIGURED = "webhook_not_configured"
+
 
 @dataclass
 class PaymentProviderConfig:
@@ -121,6 +124,21 @@ class PaymentProvider(ABC):
     async def cancel_subscription(self, subscription_id: str) -> bool:
         """Cancel a subscription at the provider."""
         pass
+
+    def _require_webhook_secret(self) -> str:
+        """The secret that webhook signatures are checked with; an error when it isn't set.
+
+        Checking against an empty secret would accept forged webhooks, because anyone can
+        compute a signature made with an empty key.
+        """
+        secret = self.config.webhook_secret or ""
+        if not secret.strip():
+            raise PaymentProviderError(
+                f"{self.provider_name} webhook secret is not configured",
+                provider=self.provider_name,
+                code=WEBHOOK_NOT_CONFIGURED,
+            )
+        return secret
 
     @abstractmethod
     async def verify_webhook_signature(
