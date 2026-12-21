@@ -7,6 +7,8 @@ from typing import Any
 
 # PaymentProviderError.code when a webhook can't be checked because no secret is set.
 WEBHOOK_NOT_CONFIGURED = "webhook_not_configured"
+# ... and when it can't be checked or completed right now, so it should be sent again.
+WEBHOOK_RETRY_LATER = "webhook_retry_later"
 
 
 @dataclass

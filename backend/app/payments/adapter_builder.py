@@ -70,7 +70,8 @@ class PaymentAdapterBuilder:
                     "package_name": settings.google_play_package_name,
                     "service_account_json": settings.google_play_service_account_json,
                     "product_ids": settings.google_play_product_ids,
-                    "rtdn_token": settings.google_play_rtdn_token,
+                    "rtdn_service_account": settings.google_play_rtdn_service_account,
+                    "rtdn_audience": settings.google_play_rtdn_audience,
                 },
             )
         else:

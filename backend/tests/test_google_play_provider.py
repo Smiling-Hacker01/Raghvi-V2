@@ -6,6 +6,7 @@ without service-account credentials.
 
 import base64
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -13,7 +14,7 @@ from app.payments.base import PaymentProviderConfig, PaymentProviderError
 from app.payments.providers.google_play_provider import GooglePlayProvider
 
 
-def _provider(rtdn_token: str | None = None) -> GooglePlayProvider:
+def _provider() -> GooglePlayProvider:
     return GooglePlayProvider(
         PaymentProviderConfig(
             name="google_play",
@@ -23,7 +24,6 @@ def _provider(rtdn_token: str | None = None) -> GooglePlayProvider:
                     "premium_monthly": "raghvi_premium_monthly",
                     "premium_annual": "raghvi_premium_annual",
                 },
-                "rtdn_token": rtdn_token,
             },
         )
     )
@@ -69,6 +69,12 @@ def test_on_hold_maps_past_due():
     assert out["status"] == "past_due"
 
 
+@pytest.fixture
+def authenticated(monkeypatch):
+    """Skips the sender check, which test_google_play_notifications.py covers."""
+    monkeypatch.setattr(GooglePlayProvider, "_authenticate_push", AsyncMock())
+
+
 def _rtdn_payload(notification_type: int) -> bytes:
     data = {
         "version": "1.0",
@@ -85,7 +91,7 @@ def _rtdn_payload(notification_type: int) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_rtdn_renewed_maps_to_payment_succeeded(monkeypatch):
+async def test_rtdn_renewed_maps_to_payment_succeeded(monkeypatch, authenticated):
     p = _provider()
 
     async def _fake_get(token):
@@ -99,7 +105,7 @@ async def test_rtdn_renewed_maps_to_payment_succeeded(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rtdn_expired_maps_to_subscription_deleted(monkeypatch):
+async def test_rtdn_expired_maps_to_subscription_deleted(monkeypatch, authenticated):
     p = _provider()
 
     async def _fake_get(token):
@@ -108,14 +114,6 @@ async def test_rtdn_expired_maps_to_subscription_deleted(monkeypatch):
     monkeypatch.setattr(p, "_api_get_subscription", _fake_get)
     event = await p.verify_webhook_signature(_rtdn_payload(13), {})  # 13 = EXPIRED
     assert event.event_type == "subscription.deleted"
-
-
-@pytest.mark.asyncio
-async def test_rtdn_rejects_bad_push_token():
-    p = _provider(rtdn_token="secret-tok")
-    with pytest.raises(PaymentProviderError) as exc:
-        await p.verify_webhook_signature(_rtdn_payload(2), {"authorization": "Bearer wrong"})
-    assert exc.value.code == "invalid_signature"
 
 
 @pytest.mark.asyncio
