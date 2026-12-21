@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, Text, Uuid
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, Text, Uuid, false
 
 from app.db.base import Base, get_utc_now
 
@@ -24,6 +24,8 @@ class ConnectedAccount(Base):
     )  # AES-256-GCM encrypted serialized credentials
     is_primary = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    # The provider refused our saved access for good; only the user can fix it by reconnecting.
+    needs_reauth = Column(Boolean, default=False, server_default=false(), nullable=False)
     sync_interval_minutes = Column(Integer, default=15, nullable=False)
     last_synced_at = Column(DateTime, nullable=True)
 

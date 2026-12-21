@@ -2,10 +2,13 @@ package com.raghvi.assistant.ui
 
 import com.raghvi.assistant.network.ConnectedAccount
 import com.raghvi.assistant.network.DisconnectAccountResponse
+import com.raghvi.assistant.network.SyncAccountResult
 import com.raghvi.assistant.ui.integrations.AccountsState
 import com.raghvi.assistant.ui.integrations.GoogleRowState
+import com.raghvi.assistant.ui.integrations.accountStatusLabel
 import com.raghvi.assistant.ui.integrations.accountsAfterRefresh
 import com.raghvi.assistant.ui.integrations.googleRowState
+import com.raghvi.assistant.ui.integrations.syncSummary
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -94,5 +97,33 @@ class ConnectedAccountsStateTest {
             Result.success(listOf(gmail("me@gmail.com")))
         ) { "x" }
         assertEquals(AccountsState.Loaded(listOf(gmail("me@gmail.com"))), after)
+    }
+
+    @Test
+    fun `an account google cut off asks to reconnect`() {
+        val lost = gmail("me@gmail.com").copy(needs_reauth = true)
+        val state = AccountsState.Loaded(listOf(gmail("work@gmail.com"), lost))
+        assertEquals(GoogleRowState.NeedsReconnect(listOf("me@gmail.com")), googleRowState(state))
+        assertEquals("Reconnect needed", accountStatusLabel(lost))
+        assertEquals("Connected", accountStatusLabel(gmail("work@gmail.com")))
+        assertEquals("Inactive", accountStatusLabel(lost.copy(is_active = false)))
+    }
+
+    @Test
+    fun `sync reports what the backend really returned`() {
+        // Exactly what POST /connected-accounts/sync-all returns. The app used to read
+        // fields the backend never sends, so every sync showed 0 new messages.
+        val payload = """[
+            {"account_id":"1","account_label":"Work","synced_count":3,"status":"success","message":"ok"},
+            {"account_id":"2","account_label":"Personal","synced_count":0,"status":"needs_reauth","message":"x"},
+            {"account_id":"3","account_label":"Yahoo","synced_count":0,"status":"error","message":"x"}]"""
+        val results = json.decodeFromString(ListSerializer(SyncAccountResult.serializer()), payload)
+        assertEquals(
+            "Sync complete — 3 new messages. Reconnect Personal to keep syncing its email. " +
+                "We couldn't sync Yahoo. Please try again.",
+            syncSummary(results)
+        )
+        assertEquals("We couldn't sync Yahoo. Please try again.", syncSummary(results.takeLast(1)))
+        assertEquals("There's no email account to sync yet.", syncSummary(emptyList()))
     }
 }

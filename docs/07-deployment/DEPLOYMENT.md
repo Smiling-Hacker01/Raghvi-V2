@@ -62,6 +62,11 @@ Add these for the features you use: `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_RED
 `EMAIL_FROM` (password reset emails), payment keys for your `PAYMENT_PROVIDER`, `CORS_ALLOW_ORIGINS`
 (web clients only), `SENTRY_DSN`. An empty key turns its feature off; the app still boots.
 
+**Google OAuth publishing status:** while the OAuth consent screen is in "Testing", Google expires
+every connected account's access after 7 days. Publish the app ("In production") and have users
+reconnect once. Gmail scopes also need Google's verification before a public launch; until then
+users see an "unverified app" warning and the app is limited to 100 users.
+
 ### Secrets Management
 
 **Never commit secrets to git.** Use:

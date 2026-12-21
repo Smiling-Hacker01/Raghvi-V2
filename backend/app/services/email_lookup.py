@@ -146,7 +146,8 @@ async def refresh_inbox(user_id: str, session: AsyncSession) -> bool:
     """Sync the user's email accounts unless they were synced in the last FRESH_FOR.
 
     Returns True when the stored mail is up to date, False when a sync failed or took
-    too long (the reply must then say the list may not have the newest mail). The sync
+    too long (the reply must then say the list may not have the newest mail). Accounts
+    waiting for a reconnect are not counted; see ``accounts_to_reconnect``. The sync
     runs in its own session, so a timeout never leaves the request's session half-used.
     """
     from app.db.session import async_session_maker
@@ -160,12 +161,13 @@ async def refresh_inbox(user_id: str, session: AsyncSession) -> bool:
                     ConnectedAccount.user_id == str(user_id),
                     ConnectedAccount.account_type == "email",
                     ConnectedAccount.is_active.is_(True),
+                    ConnectedAccount.needs_reauth.is_(False),
                 )
             )
         )
     ).all()
     if not synced:
-        return True  # no active email account: nothing to sync, the stored mail is all
+        return True  # no account that can sync: the stored mail is all there is
     now = datetime.now(UTC).replace(tzinfo=None)
     if all(s is not None and now - s < FRESH_FOR for s in synced):
         return True
@@ -187,6 +189,26 @@ async def refresh_inbox(user_id: str, session: AsyncSession) -> bool:
     except Exception:
         logger.exception("Inbox sync before answering failed; answering from stored mail")
     return False
+
+
+async def accounts_to_reconnect(user_id: str, session: AsyncSession) -> list[str]:
+    """Addresses whose mail has stopped arriving until the user reconnects them."""
+    from app.models.connected_account import ConnectedAccount
+
+    return list(
+        (
+            await session.scalars(
+                select(ConnectedAccount.identifier).where(
+                    and_(
+                        ConnectedAccount.user_id == str(user_id),
+                        ConnectedAccount.account_type == "email",
+                        ConnectedAccount.is_active.is_(True),
+                        ConnectedAccount.needs_reauth.is_(True),
+                    )
+                )
+            )
+        ).all()
+    )
 
 
 def _when(received_at: datetime | None, timezone: str, now: datetime) -> str:
@@ -217,6 +239,7 @@ def emails_context(
     account_label: str | None = None,
     unread_only: bool = False,
     latest: list[Any] | None = None,
+    reconnect: list[str] | None = None,
     now: datetime | None = None,
 ) -> str:
     """The [EMAIL] block: every real detail of the mails found, or that there are none.
@@ -241,6 +264,12 @@ def emails_context(
             "say so briefly.\n"
         )
     )
+    if reconnect:
+        stale += (
+            f"Google has ended your access to {', '.join(reconnect)}, so new mail there is "
+            "not reaching you. Tell the user warmly to reconnect it in Settings → Connected "
+            "accounts, and never say there is no new mail in it.\n"
+        )
     rules = (
         "These are the user's real emails. Mention only these: never add, rename or invent "
         "a sender, company, subject or detail. Only unread ones are new: never call a read "
@@ -293,6 +322,7 @@ async def check_email_context(
     from app.services.communication_service import CommunicationService
 
     fresh = await refresh_inbox(user_id, session)
+    reconnect = await accounts_to_reconnect(user_id, session)
     emails = await CommunicationService.get_emails(
         user_id=str(user_id),
         sender_query=intent.get("sender"),
@@ -315,6 +345,7 @@ async def check_email_context(
         account_label=intent.get("account_label"),
         unread_only=intent.get("unread_only", False),
         latest=latest,
+        reconnect=reconnect,
     )
 
 

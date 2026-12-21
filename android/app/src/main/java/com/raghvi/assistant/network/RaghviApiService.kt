@@ -790,6 +790,8 @@ data class ConnectedAccount(
     // The connected address, e.g. the Gmail address Google confirmed.
     val identifier: String = "",
     val is_active: Boolean = true,
+    // Google ended Raghvi's access; nothing syncs until the user reconnects.
+    val needs_reauth: Boolean = false,
     val last_synced_at: String? = null
 )
 
@@ -811,9 +813,10 @@ data class GoogleOAuthAuthorizeResponse(
 data class SyncAccountResult(
     val account_id: String,
     val account_label: String,
-    val new_messages_count: Int = 0,
-    val success: Boolean = true,
-    val error_message: String? = null
+    val synced_count: Int = 0,
+    // success, skipped, needs_reauth or error
+    val status: String,
+    val message: String = ""
 )
 
 // Meeting Notes & Audio Intelligence Models

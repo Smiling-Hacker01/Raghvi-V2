@@ -179,10 +179,11 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                                         style = MaterialTheme.typography.bodyLarge
                                     )
                                     Text(
-                                        "${account.account_label} · " +
-                                            if (account.is_active) "Connected" else "Inactive",
+                                        "${account.account_label} · ${accountStatusLabel(account)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (account.is_active && account.needs_reauth)
+                                            MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 TextButton(
@@ -213,6 +214,14 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                     title = "Google Workspace (Gmail & Meet)",
                     subtitle = "Link your Google account for email sync and meeting scheduling.",
                     actionLabel = "Connect",
+                    enabled = !isBusy,
+                    onAction = ::startGoogleSignIn
+                )
+                is GoogleRowState.NeedsReconnect -> IntegrationRow(
+                    title = "Google Workspace (Gmail & Meet)",
+                    subtitle = "Raghvi can't reach ${google.emails.joinToString(", ")} any more. " +
+                        "Reconnect to keep your email and calendar working.",
+                    actionLabel = "Reconnect",
                     enabled = !isBusy,
                     onAction = ::startGoogleSignIn
                 )
@@ -263,9 +272,7 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                     scope.launch {
                         isBusy = true
                         try {
-                            val results = ApiClient.authApi.syncAllConnectedAccounts()
-                            val total = results.sumOf { it.new_messages_count }
-                            statusMessage = "Sync complete — $total new messages."
+                            statusMessage = syncSummary(ApiClient.authApi.syncAllConnectedAccounts())
                             refreshAccounts()
                         } catch (e: Exception) {
                             statusMessage = friendlyError(e, "We couldn't sync your email right now.")
