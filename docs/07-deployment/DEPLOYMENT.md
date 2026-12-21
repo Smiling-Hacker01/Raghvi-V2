@@ -434,6 +434,21 @@ Events:
   - invoice.payment_succeeded
 ```
 
+### Google Play Notifications
+
+Play sends renewals, cancellations and expiries through Cloud Pub/Sub. The backend accepts them only
+with a Google-signed identity token from your own subscription:
+
+1. In Google Cloud, create a Pub/Sub topic and give
+   `google-play-developer-notifications@system.gserviceaccount.com` the Pub/Sub Publisher role on it.
+2. Create a service account for the push (it needs no other roles).
+3. Create a **push** subscription on the topic to
+   `https://raghvi-backend.onrender.com/webhooks/google_play`, turn on **Enable authentication**,
+   choose that service account, and set the audience to the same URL.
+4. On Render set `GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT` (its email) and `GOOGLE_PLAY_RTDN_AUDIENCE`
+   (the URL).
+5. In Play Console → Monetization setup, enter the topic name and send a test notification.
+
 ### Test Mode
 
 Use Stripe test keys for staging:

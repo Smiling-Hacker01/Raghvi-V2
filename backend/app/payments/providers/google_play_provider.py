@@ -11,6 +11,7 @@ The service-account OAuth + API calls are isolated in small methods so the pure 
 logic (purchase state, RTDN notification types) can be unit-tested without credentials.
 """
 
+import asyncio
 import base64
 import json
 import logging
@@ -21,6 +22,8 @@ from typing import Any
 import httpx
 
 from app.payments.base import (
+    WEBHOOK_NOT_CONFIGURED,
+    WEBHOOK_RETRY_LATER,
     CheckoutSessionRequest,
     CheckoutSessionResponse,
     CustomerData,
@@ -47,6 +50,9 @@ _STATE_MAP = {
     "SUBSCRIPTION_STATE_PENDING": "trialing",
     "SUBSCRIPTION_STATE_EXPIRED": "canceled",
 }
+
+# Play API answers meaning the purchase token is unknown or too old; retrying can't help.
+_PURCHASE_GONE = {"400", "404", "410"}
 
 # RTDN subscriptionNotification.notificationType -> (event, is_terminal)
 _NOTIFICATION_TYPES = {
@@ -77,8 +83,8 @@ class GooglePlayProvider(PaymentProvider):
         # our plan_id -> play product id, and the reverse for incoming purchases.
         self.product_ids: dict[str, str] = extra.get("product_ids") or {}
         self.plan_for_product: dict[str, str] = {v: k for k, v in self.product_ids.items()}
-        # Optional shared bearer token for authenticating Pub/Sub push requests.
-        self.rtdn_token: str | None = extra.get("rtdn_token") or None
+        self.rtdn_service_account: str = (extra.get("rtdn_service_account") or "").strip()
+        self.rtdn_audience: str = (extra.get("rtdn_audience") or "").strip()
         self._credentials = None
 
     @property
@@ -220,18 +226,60 @@ class GooglePlayProvider(PaymentProvider):
             resp = await client.post(url, headers=headers, json={})
         return resp.status_code < 400
 
+    async def _authenticate_push(self, headers: Mapping[str, str]) -> None:
+        """Check that a push really comes from our Pub/Sub subscription.
+
+        Pub/Sub signs each push with a short-lived Google identity token. It must be signed
+        by Google, meant for our audience, and belong to our service account: anyone with a
+        Google Cloud project can get a genuine token for an account of their own.
+        """
+        from google.auth.exceptions import GoogleAuthError, TransportError
+        from google.auth.transport.requests import Request
+        from google.oauth2 import id_token
+
+        if not self.rtdn_service_account or not self.rtdn_audience:
+            raise PaymentProviderError(
+                "google_play notification service account or audience is not configured",
+                provider=self.provider_name,
+                code=WEBHOOK_NOT_CONFIGURED,
+            )
+        header = headers.get("authorization") or headers.get("Authorization") or ""
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            raise PaymentProviderError(
+                "Missing Pub/Sub identity token",
+                provider=self.provider_name,
+                code="missing_signature",
+            )
+        try:
+            # Fetches Google's public keys with a blocking client.
+            claims = await asyncio.to_thread(
+                id_token.verify_oauth2_token, token, Request(), self.rtdn_audience
+            )
+        except TransportError as exc:
+            raise PaymentProviderError(
+                f"Could not fetch Google's public keys: {exc}",
+                provider=self.provider_name,
+                code=WEBHOOK_RETRY_LATER,
+            ) from exc
+        except (ValueError, GoogleAuthError) as exc:
+            raise PaymentProviderError(
+                "Invalid Pub/Sub identity token",
+                provider=self.provider_name,
+                code="invalid_signature",
+            ) from exc
+        if claims.get("email") != self.rtdn_service_account or not claims.get("email_verified"):
+            raise PaymentProviderError(
+                "Pub/Sub identity token belongs to another account",
+                provider=self.provider_name,
+                code="invalid_signature",
+            )
+
     async def verify_webhook_signature(
         self, payload: bytes, headers: Mapping[str, str]
     ) -> PaymentWebhookEvent:
         """Authenticate a Pub/Sub push and normalize the RTDN into an app event."""
-        if self.rtdn_token:
-            auth = headers.get("authorization") or headers.get("Authorization") or ""
-            if auth != f"Bearer {self.rtdn_token}":
-                raise PaymentProviderError(
-                    "Invalid Pub/Sub push token",
-                    provider=self.provider_name,
-                    code="invalid_signature",
-                )
+        await self._authenticate_push(headers)
         try:
             envelope = json.loads(payload)
             data_b64 = envelope["message"]["data"]
@@ -257,13 +305,21 @@ class GooglePlayProvider(PaymentProvider):
         purchase_token = sub.get("purchaseToken", "")
         product_id = sub.get("subscriptionId", "")
 
-        enriched: dict[str, Any] = {}
+        # Google's record of the purchase decides what happens. Acting without it would, for
+        # example, extend a renewal by a guessed 30 days.
         try:
             enriched = self._normalize_purchase(
                 await self._api_get_subscription(purchase_token), purchase_token, product_id
             )
         except PaymentProviderError as exc:
-            logger.warning("Could not enrich RTDN for token: %s", exc)
+            if exc.code in _PURCHASE_GONE:
+                logger.warning("Ignoring Play notification for an unknown purchase: %s", exc)
+                return "ignored", {"reason": "unknown purchase"}
+            raise PaymentProviderError(
+                f"Could not look up the Play purchase: {exc}",
+                provider=self.provider_name,
+                code=WEBHOOK_RETRY_LATER,
+            ) from exc
 
         if event_type == "payment.succeeded":
             return event_type, {
