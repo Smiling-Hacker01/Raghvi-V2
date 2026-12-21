@@ -78,6 +78,7 @@ async def run_email_sync(session: AsyncSession, limit: int = 15) -> int:
             .where(
                 ConnectedAccount.account_type == "email",
                 ConnectedAccount.is_active,
+                ConnectedAccount.needs_reauth.is_(False),
             )
             .distinct()
         )

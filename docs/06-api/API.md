@@ -1030,6 +1030,10 @@ Actions Raghvi proposes and the user confirms on a card (meetings, email replies
 
 Google tokens are stored encrypted per user and never returned.
 
+When Google ends our access, the account's `needs_reauth` becomes `true`, syncing it stops
+(sync status `needs_reauth`) and the user gets one push notification. Connecting the account
+again clears it. Sync results have `status` `success`, `skipped`, `needs_reauth` or `error`.
+
 ### Devices (`/devices`)
 
 | Method | Endpoint | Description |

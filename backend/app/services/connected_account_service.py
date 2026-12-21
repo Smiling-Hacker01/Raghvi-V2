@@ -326,6 +326,7 @@ class ConnectedAccountService:
             existing_creds = cls.decrypt_credentials(user_id, account.encrypted_credentials or "")
             existing_creds.update(data.credentials)
             account.encrypted_credentials = cls.encrypt_credentials(user_id, existing_creds)
+            account.needs_reauth = False
 
         await session.commit()
         await session.refresh(account)
@@ -346,6 +347,60 @@ class ConnectedAccountService:
         await session.delete(account)
         await session.commit()
         return True
+
+    @staticmethod
+    async def mark_needs_reauth(account: ConnectedAccount, session: AsyncSession) -> None:
+        """Stop using an account whose access was revoked, and tell the user once.
+
+        The update only applies while the account still holds the credentials that were
+        refused, so it can't undo a reconnect that finished in the meantime, and only one
+        of several simultaneous failures sends the notification.
+        """
+        from app.services.push import PushMessage, PushService
+
+        account_id, user_id, email = account.id, account.user_id, account.identifier
+        result = await session.execute(
+            update(ConnectedAccount)
+            .where(
+                and_(
+                    ConnectedAccount.id == account_id,
+                    ConnectedAccount.needs_reauth.is_(False),
+                    ConnectedAccount.encrypted_credentials == account.encrypted_credentials,
+                )
+            )
+            .values(needs_reauth=True)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        if not result.rowcount:
+            return
+        await session.refresh(account)
+        logger.warning(f"Google access revoked for account {account_id}; waiting for reconnect")
+        try:
+            await PushService.send_to_user(
+                user_id,
+                PushMessage(
+                    title="Reconnect your Google account",
+                    body=(
+                        f"Raghvi can't reach {email} any more. Open Settings → Connected "
+                        "accounts and tap Reconnect."
+                    ),
+                    data={"type": "account_reconnect", "account_id": str(account_id)},
+                ),
+                session,
+            )
+        except Exception:
+            logger.exception(f"Could not send the reconnect notification for {account_id}")
+
+    @staticmethod
+    def _needs_reauth_result(account: ConnectedAccount) -> SyncAccountResult:
+        return SyncAccountResult(
+            account_id=str(account.id),
+            account_label=account.account_label,
+            synced_count=0,
+            status="needs_reauth",
+            message=f"Reconnect {account.identifier} to keep syncing its email.",
+        )
 
     # -------------------------------------------------------------------------
     # 4. Multi-Account Email Synchronization
@@ -390,11 +445,17 @@ class ConnectedAccountService:
                 message=f"Sync not applicable for {account.account_type} account.",
             )
 
+        if account.needs_reauth:
+            return cls._needs_reauth_result(account)
+
         creds = cls.decrypt_credentials(user_id, account.encrypted_credentials or "")
 
         # ── 1. Check if connected via Google OAuth 2.0 ───────────────────────
         if creds.get("auth_type") == "oauth2" or creds.get("refresh_token"):
-            from app.services.google_oauth_service import GoogleOAuthService
+            from app.services.google_oauth_service import (
+                GoogleAccessRevokedError,
+                GoogleOAuthService,
+            )
 
             try:
                 synced = await GoogleOAuthService.sync_emails_via_gmail_api(
@@ -417,6 +478,9 @@ class ConnectedAccountService:
                         "via Google 1-Click Sync."
                     ),
                 )
+            except GoogleAccessRevokedError:
+                await cls.mark_needs_reauth(account, session)
+                return cls._needs_reauth_result(account)
             except Exception as e:
                 logger.error(f"Google OAuth sync error: {e}")
                 return SyncAccountResult(
@@ -512,6 +576,7 @@ class ConnectedAccountService:
             identifier=account.identifier,
             is_primary=account.is_primary,
             is_active=account.is_active,
+            needs_reauth=bool(account.needs_reauth),
             sync_interval_minutes=account.sync_interval_minutes,
             last_synced_at=account.last_synced_at.isoformat() if account.last_synced_at else None,
             created_at=account.created_at.isoformat(),
@@ -562,6 +627,8 @@ class ConnectedAccountService:
                 creds["refresh_token"] = existing_creds["refresh_token"]
             existing.encrypted_credentials = cls.encrypt_credentials(user_id, creds)
             existing.is_active = True
+            if tokens.get("refresh_token"):
+                existing.needs_reauth = False
             existing.account_label = account_label
             await session.commit()
             await session.refresh(existing)

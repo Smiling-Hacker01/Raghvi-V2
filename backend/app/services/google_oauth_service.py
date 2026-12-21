@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import time
 import urllib.parse
@@ -17,6 +18,26 @@ from app.core.config import get_settings
 from app.models.communication import CommunicationItem
 
 logger = logging.getLogger(__name__)
+
+
+class GoogleAccessRevokedError(ValueError):
+    """Google ended our access for good; the user must connect the account again."""
+
+
+def _is_revoked(status: int, body: str) -> bool:
+    """Whether a token refresh failed because the saved token itself no longer works.
+
+    Other failures (Google being down, our client id or secret being wrong) are not the
+    user's to fix, so they must not ask anyone to reconnect.
+    """
+    if status != 400:
+        return False
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("error") == "invalid_grant"
+
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -200,6 +221,8 @@ class GoogleOAuthService:
         ):
             if resp.status != 200:
                 text = await resp.text()
+                if _is_revoked(resp.status, text):
+                    raise GoogleAccessRevokedError("Google access has expired or was revoked")
                 logger.error(f"Failed to refresh Google token: {resp.status} {text}")
                 raise ValueError(f"Failed to refresh Google token ({resp.status}): {text}")
 

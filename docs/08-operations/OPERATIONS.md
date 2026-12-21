@@ -103,8 +103,10 @@ show `ClientError 429` / `RESOURCE_EXHAUSTED`.
 #### SEV-2: Mail or Calendar Not Working for a User
 
 1. Ask whether Raghvi told them to connect in Settings — that means no active Google account.
-2. Logs: email sync failures are logged with the account id; OAuth refresh errors mean the user
-   revoked access or the token expired — they reconnect in Settings → Connected accounts.
+2. Logs: email sync failures are logged with the account id. "Google access revoked for account"
+   means Google ended our access: that account stops syncing, the user gets one notification, and
+   reconnecting in Settings → Connected accounts starts it again. If it happens about 7 days after
+   connecting, the Google OAuth app is still in "Testing" (see DEPLOYMENT.md).
 3. Check `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` match the Google Cloud console.
 4. Raghvi syncs the inbox when asked about mail (at most every 2 minutes) and in the background
    every `EMAIL_SYNC_SECONDS`.

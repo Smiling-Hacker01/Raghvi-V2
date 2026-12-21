@@ -55,6 +55,7 @@ class ConnectedAccountResponse(BaseModel):
     identifier: str
     is_primary: bool
     is_active: bool
+    needs_reauth: bool = False
     sync_interval_minutes: int
     last_synced_at: str | None = None
     created_at: str
@@ -81,7 +82,7 @@ class SyncAccountResult(BaseModel):
     account_id: str
     account_label: str
     synced_count: int
-    status: str
+    status: str  # success, skipped, needs_reauth or error
     message: str
 
 

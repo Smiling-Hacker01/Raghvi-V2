@@ -216,6 +216,7 @@ CREATE TABLE connected_accounts (
     encrypted_credentials TEXT,
     is_primary BOOLEAN NOT NULL,
     is_active BOOLEAN NOT NULL,
+    needs_reauth BOOLEAN DEFAULT false NOT NULL,
     sync_interval_minutes INTEGER NOT NULL,
     last_synced_at TIMESTAMP WITHOUT TIME ZONE,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
@@ -687,6 +688,7 @@ All user-data tables use `deleted_at TIMESTAMP` for soft deletes:
 | 17 | `c3b9e5a1f204` | Add Google Play Billing fields to subscription plans |
 | 18 | `a4d2e8c6f913` | Add refresh_tokens.rotated_at to tell refresh rotation apart from logout |
 | 19 | `b7e3c9d1a2f6` | Drop the creator's family names and Instagram from creator_profile |
+| 20 | `d5f1b8a3c7e2` | Add needs_reauth to connected_accounts |
 
 ---
 

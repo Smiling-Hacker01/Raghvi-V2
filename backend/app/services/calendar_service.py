@@ -82,11 +82,16 @@ async def timezone_for(user_id: str, session: AsyncSession) -> str:
 
 
 async def google_access(user_id: str, session: AsyncSession) -> tuple[Any, str | None]:
-    """The user's Google (Gmail OAuth) account and a fresh access token, or (None, None)."""
+    """The user's Google (Gmail OAuth) account and a fresh access token, or (None, None).
+
+    A working account is preferred. If every one needs reconnecting, the first is returned
+    with its last token, which Google refuses, so callers ask the user to reconnect.
+    """
     from app.models.connected_account import ConnectedAccount
     from app.services.connected_account_service import ConnectedAccountService
-    from app.services.google_oauth_service import GoogleOAuthService
+    from app.services.google_oauth_service import GoogleAccessRevokedError, GoogleOAuthService
 
+    revoked: tuple[Any, str | None] = (None, None)
     accounts = (
         await session.scalars(
             select(ConnectedAccount).where(
@@ -105,6 +110,9 @@ async def google_access(user_id: str, session: AsyncSession) -> tuple[Any, str |
         if not (creds.get("refresh_token") or creds.get("auth_type") == "oauth2"):
             continue
         token = creds.get("access_token")
+        if account.needs_reauth:
+            revoked = revoked if revoked[0] else (account, token)
+            continue
         if creds.get("refresh_token"):
             try:
                 token = await GoogleOAuthService.refresh_access_token(creds["refresh_token"])
@@ -113,10 +121,14 @@ async def google_access(user_id: str, session: AsyncSession) -> tuple[Any, str |
                     str(user_id), creds
                 )
                 await session.commit()
+            except GoogleAccessRevokedError:
+                await ConnectedAccountService.mark_needs_reauth(account, session)
+                revoked = revoked if revoked[0] else (account, token)
+                continue
             except Exception as err:
                 logger.warning(f"Could not refresh Google OAuth token: {err}")
         return account, token
-    return None, None
+    return revoked
 
 
 async def _request(method: str, url: str, token: str, json: dict | None = None) -> dict | None:
