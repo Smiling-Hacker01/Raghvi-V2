@@ -127,7 +127,13 @@ async def test_questions_never_reach_the_model(message: str) -> None:
 
 
 def test_prompt_rules_out_commands_raghvi_does_itself() -> None:
-    prompt = TaskExtractor.EXTRACTION_PROMPT
+    from datetime import UTC, datetime
+
+    from app.services.task_extractor import ExtractionContext
+
+    prompt = TaskExtractor.build_prompt(
+        "Kal bill bharna hai", ExtractionContext(now=datetime(2026, 12, 22, 9, tzinfo=UTC))
+    )
     for example in (
         "Check WhatsApp messages",
         "Check email for interview replies",
@@ -135,8 +141,8 @@ def test_prompt_rules_out_commands_raghvi_does_itself() -> None:
         "Send HI message to Aadarsh on WhatsApp",
     ):
         assert f'"{example}" -> no task' in prompt
-    # The message still slots in cleanly.
-    assert "Kal bill" in prompt.format(user_message="Kal bill bharna hai")
+    assert 'LATEST message: "Kal bill bharna hai"' in prompt
+    assert "Today is 2026-12-22 (Tuesday)" in prompt
 
 
 async def test_same_task_is_not_added_twice(test_session, user) -> None:

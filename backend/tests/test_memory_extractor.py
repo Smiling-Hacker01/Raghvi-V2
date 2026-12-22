@@ -218,7 +218,7 @@ class TestMemoryExtractorIntegration:
                     return_value=extract_client,
                 ),
                 patch(
-                    "app.services.task_extractor.TaskExtractor.extract_tasks",
+                    "app.services.task_extractor.TaskExtractor.process_message",
                     return_value=[],
                 ),
             ):

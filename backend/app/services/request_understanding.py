@@ -44,6 +44,9 @@ Action = Literal[
     "remove_attendees",
     "remember",
     "forget",
+    "add_task",
+    "complete_task",
+    "view_tasks",
     "unsupported",
 ]
 
@@ -88,6 +91,9 @@ class UnderstoodRequest(BaseModel):
     view_days: int | None = None
     # Remember / forget.
     memory: str | None = None
+    # Tasks: what to do (add) or which one (complete), and how important.
+    task: str | None = None
+    priority: Literal["low", "medium", "high", "urgent"] | None = None
     # Something Raghvi can't do (yet): a few words saying what it was.
     unsupported_what: str | None = None
 
@@ -128,6 +134,18 @@ ACTIONS (pick exactly one):
   "Rahul wali meeting" -> ["Rahul"]), event_keywords (words of its title), event_next
   (the next one). For reschedule: new_date and/or new_time, or
   shift_minutes (negative for earlier). For attendees: people and/or emails.
+- add_task: they want something on their to-do list, or to be reminded to do something
+  later ("remind me to pay rent on Friday", "kal 5 baje Sahil ko call karna yaad dila
+  dena", "task add karo report bhejna", "doodh lana list mein daal do", "mujhe parso
+  tak assignment submit karna hai, yaad dilana"). task = the thing to do, short, in their
+  words and script, without the day/time words ("Sahil ko call karna", "Pay rent").
+  date and time if they said them. priority high/urgent only if they say it is
+  important/urgent/zaroori. An alarm is only when they say alarm or waking up.
+- complete_task: they say a task on their list is done, or ask to tick/mark/remove it
+  ("rent wala task ho gaya", "mark gym as done", "bill bhar diya, task hata do"). task =
+  the words identifying it.
+- view_tasks: they ask what is on their task/to-do list or what they have to do
+  ("mere tasks batao", "aaj kya kya karna hai", "what's pending"). date if they name a day.
 - remember: they ask Raghvi to remember something. memory = what, in their words.
 - forget: they ask Raghvi to forget something. memory = what.
 - unsupported: they clearly want Raghvi to DO something on their phone or accounts that
@@ -138,8 +156,8 @@ ACTIONS (pick exactly one):
 - none: anything else — chatting, questions about how things work, opinions, asking
   whether something exists, and telling Raghvi about something that already happened
   ("maine kal Rahul ko mail kiya tha", "my alarm didn't ring", "meeting achhi rahi"):
-  a request is something they want done now. Reminders ("remind me to ...", "yaad
-  dila dena") are handled elsewhere: none. ("yaad rakhna" is remember.)
+  a request is something they want done now. ("yaad rakhna" is remember; "yaad dila
+  dena" is add_task.)
 
 RULES:
 - Use the conversation: if the latest message answers Raghvi's question about an
