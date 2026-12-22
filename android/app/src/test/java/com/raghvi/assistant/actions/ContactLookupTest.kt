@@ -24,6 +24,41 @@ class ContactLookupTest {
     }
 
     @Test
+    fun nameMatchesIgnoresBracketsAndOtherScript() {
+        assertTrue(ContactLookup.nameMatches("Sahil (Roommate)", "Sahil roommate"))
+        assertTrue(ContactLookup.nameMatches("साहिल", "Sahil"))
+        assertTrue(ContactLookup.nameMatches("Sahil Kumar", "साहिल"))
+        // Same script: letters, not sound, so one name never stands for another.
+        assertFalse(ContactLookup.nameMatches("Sohail", "Sahil"))
+    }
+
+    private val sahilRoommate = PhoneContact("Sahil (Roommate)", "98111 22233", "919811122233")
+    private val sahilKumar = PhoneContact("Sahil Kumar", "98444 55566", "919844455566")
+    private val sahilGym = PhoneContact("Sahil Gym", "98777 88899", "919877788899")
+    private val amit = PhoneContact("Amit", "98000 11122", "919800011122")
+
+    @Test
+    fun contactWithEveryWordWins() {
+        val found = ContactLookup.bestMatches(listOf(sahilKumar, sahilRoommate, amit), "Sahil roommate")
+        assertEquals(listOf(sahilRoommate), found)
+    }
+
+    @Test
+    fun withoutAFullMatchTheClosestContactsAreOffered() {
+        // "Sahil roommate" when he is saved as "Sahil Kumar": offer the Sahils, not nothing.
+        val found = ContactLookup.bestMatches(listOf(sahilKumar, sahilGym, amit), "Sahil roommate")
+        assertEquals(listOf(sahilGym, sahilKumar), found)
+        assertTrue(ContactLookup.bestMatches(listOf(amit), "Sahil roommate").isEmpty())
+        assertTrue(ContactLookup.bestMatches(listOf(amit), "  ").isEmpty())
+    }
+
+    @Test
+    fun aNameSavedInHindiIsFound() {
+        val hindi = PhoneContact("साहिल", "98111 22233", "919811122233")
+        assertEquals(listOf(hindi), ContactLookup.bestMatches(listOf(hindi, amit), "Sahil"))
+    }
+
+    @Test
     fun numbersBecomeWhatsAppDigits() {
         assertEquals("919876543210", ContactLookup.whatsAppDigits("98765 43210", "+919876543210", "IN"))
         assertEquals("919876543210", ContactLookup.whatsAppDigits("98765 43210", null, "IN"))
@@ -47,7 +82,7 @@ class ContactLookupTest {
         val choice = WhatsAppActions.withContacts(request, listOf(aadarshSingh, aadarshGym))
         choice as WhatsAppActions.ContactChoice.Ask
         assertEquals(listOf(aadarshSingh, aadarshGym), choice.result.options)
-        assertTrue(choice.result.message.contains("2 contacts named Aadarsh"))
+        assertTrue(choice.result.message.contains("2 contacts for Aadarsh"))
     }
 
     @Test

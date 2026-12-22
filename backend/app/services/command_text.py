@@ -158,6 +158,99 @@ def romanize_command(text: str) -> str:
     return _WORD.sub(lambda m: _WORDS.get(m.group(0), m.group(0)), text)
 
 
+# --- one word, either script --------------------------------------------------------------
+
+# Consonant sounds, with aspiration and nukta dropped: "चुटिया" and "chutiya" both
+# become "cty", so a word the user said in Devanagari is recognised when Gemini writes
+# it in Latin letters (and the other way round).
+_SOUND_CONSONANTS = {
+    "क": "k", "ख": "k", "ग": "g", "घ": "g", "ङ": "n", "च": "c", "छ": "c", "ज": "j",
+    "झ": "j", "ञ": "n", "ट": "t", "ठ": "t", "ड": "d", "ढ": "d", "ण": "n", "त": "t",
+    "थ": "t", "द": "d", "ध": "d", "न": "n", "प": "p", "फ": "f", "ब": "b", "भ": "b",
+    "म": "m", "य": "y", "र": "r", "ल": "l", "ळ": "l", "व": "v", "श": "s", "ष": "s",
+    "स": "s", "ह": "h", "\u0958": "k", "\u0959": "k", "\u095a": "g", "\u095b": "j",
+    "\u095c": "d", "\u095d": "d", "\u095e": "f", "\u095f": "y", "ं": "n", "ँ": "n",
+}  # fmt: skip
+_LATIN_SOUNDS = (
+    ("cch", "ch"), ("chh", "\0"), ("ch", "\0"), ("c", "k"), ("\0", "c"), ("sh", "s"), ("kh", "k"),
+    ("gh", "g"), ("jh", "j"), ("th", "t"), ("dh", "d"), ("ph", "f"), ("bh", "b"),
+    ("w", "v"), ("z", "j"), ("q", "k"), ("x", "ks"),
+)  # fmt: skip
+
+
+def sound_key(word: str) -> str:
+    """The word's consonant sounds, the same for its Devanagari and Hinglish spelling.
+
+    Vowels are left out (spellings of them vary too much), as is a final nasal
+    ("मैं"/"main", "नहीं"/"nahi"). Empty for a word with no consonant.
+    """
+    word = (word or "").lower()
+    if _DEVANAGARI.search(word):
+        key = "".join(_SOUND_CONSONANTS.get(ch, "") for ch in word)
+    else:
+        key = word
+        for spelled, sound in _LATIN_SOUNDS:
+            key = key.replace(spelled, sound)
+        key = "".join(ch for ch in key if ch.isalpha() and ch not in "aeiouy" or ch == "y")
+    key = re.sub(r"(.)\1+", r"\1", key)
+    return key[:-1] if key.endswith("n") else key
+
+
+_NAME_CONSONANTS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j",
+    "झ": "jh", "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n", "त": "t",
+    "थ": "th", "द": "d", "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh",
+    "म": "m", "य": "y", "र": "r", "ल": "l", "ळ": "l", "व": "v", "श": "sh", "ष": "sh",
+    "स": "s", "ह": "h", "\u0958": "q", "\u0959": "kh", "\u095a": "g", "\u095b": "z",
+    "\u095c": "d", "\u095d": "dh", "\u095e": "f", "\u095f": "y",
+}  # fmt: skip
+_NAME_VOWELS = {
+    "अ": "a", "आ": "a", "इ": "i", "ई": "i", "उ": "u", "ऊ": "u", "ए": "e", "ऐ": "ai",
+    "ओ": "o", "औ": "au", "ऋ": "ri", "ऑ": "o", "ऍ": "e",
+}  # fmt: skip
+_NAME_SIGNS = {
+    "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "े": "e", "ै": "ai", "ो": "o",
+    "ौ": "au", "ृ": "ri", "ॉ": "o", "ॅ": "e",
+}  # fmt: skip
+_VIRAMA = "्"
+_NUKTA = "़"
+# A consonant written with a separate nukta sign ("ज" + "़") is the same letter as the
+# single character for it ("ज़").
+_WITH_NUKTA = {
+    "क": "\u0958", "ख": "\u0959", "ग": "\u095a", "ज": "\u095b", "ड": "\u095c",
+    "ढ": "\u095d", "फ": "\u095e", "य": "\u095f",
+}  # fmt: skip
+
+
+def transliterate_name(word: str) -> str:
+    """A Devanagari name the way a phone saves it in English: "साहिल" -> "Sahil".
+
+    Each consonant carries its inherent "a" unless a vowel sign or virama follows, and a
+    word never ends in it ("राहुल" -> "Rahul", not "Rahula"). Latin text is unchanged.
+    """
+    if not _DEVANAGARI.search(word or ""):
+        return word
+    for base, composed in _WITH_NUKTA.items():
+        word = word.replace(base + _NUKTA, composed)
+    chars = [c for c in word if c != _NUKTA]
+    out: list[str] = []
+    for i, ch in enumerate(chars):
+        nxt = chars[i + 1] if i + 1 < len(chars) else None
+        if ch in _NAME_CONSONANTS:
+            out.append(_NAME_CONSONANTS[ch])
+            # The inherent "a": not before a vowel sign or virama, never at the end.
+            if nxt is not None and nxt not in _NAME_SIGNS and nxt != _VIRAMA:
+                out.append("a")
+        elif ch in _NAME_VOWELS:
+            out.append(_NAME_VOWELS[ch])
+        elif ch in _NAME_SIGNS:
+            out.append(_NAME_SIGNS[ch])
+        elif ch in ("ं", "ँ"):
+            out.append("n")
+    name = "".join(out)
+    return name[:1].upper() + name[1:]
+
+
 # Something a reply to "what time?" / "which day?" / "what's their email?" would contain.
 _DETAIL_CUE = re.compile(
     r"\d|@|\b(?:am|pm|a\.m\.|p\.m\.|subah|subha|shaam|sham|raat|dopahar|morning|evening|"

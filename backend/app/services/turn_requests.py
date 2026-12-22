@@ -451,7 +451,8 @@ def calendar_command(u: Any):
     )
 
 
-_WORD = re.compile(r"[\w']+", re.UNICODE)
+# A word in either script: Devanagari vowel signs are not "\w", so they are listed.
+_WORD = re.compile(r"[\w'\u0900-\u097f]+", re.UNICODE)
 # Words a reworded message may add without them being "invented".
 _FILLER = {
     "i", "i'm", "im", "am", "is", "are", "the", "a", "an", "to", "and", "of", "in", "on",
@@ -462,11 +463,15 @@ _GROUNDED_SHARE = 0.6
 
 
 def grounded(message: str, user_words: list[str]) -> bool:
-    """True when the message to send is made of what the user actually said."""
-    from app.services.command_text import romanize_command
+    """True when the message to send is made of what the user actually said.
+
+    A word counts in either script: the user speaks "वह चुटिया है" and Gemini writes
+    "Woh chutiya hai" — the same words, so the draft is theirs."""
+    from app.services.command_text import romanize_command, sound_key
 
     said = {w.lower() for w in _WORD.findall(romanize_command(" ".join(user_words)))}
     said |= {w.lower() for w in _WORD.findall(" ".join(user_words))}
+    said_sounds = {k for k in (sound_key(w) for w in said) if k}
     words = [
         w.lower() for w in _WORD.findall(message) if w.lower() not in _FILLER and not w.isdigit()
     ]
@@ -474,7 +479,14 @@ def grounded(message: str, user_words: list[str]) -> bool:
         # Only filler or numbers ("10 min"): fine if the numbers were said.
         return all(n in said for n in re.findall(r"\d+", message)) and bool(message.strip())
     roman = {w.lower() for w in _WORD.findall(romanize_command(message))}
-    hits = sum(1 for w in words if w in said or w in roman & said)
+
+    def was_said(word: str) -> bool:
+        if word in said or word in roman & said:
+            return True
+        key = sound_key(word)
+        return bool(key) and key in said_sounds
+
+    hits = sum(1 for w in words if was_said(w))
     return hits / len(words) >= _GROUNDED_SHARE
 
 

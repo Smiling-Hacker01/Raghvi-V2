@@ -196,11 +196,9 @@ class ElevenLabsProvider(VoiceProvider):
             # ── Pronunciation Normalization ──────────────────────────────────
             # Normalize 'Raghvi' / 'raghvi' so TTS synthesizers pronounce with
             # an authentic open 'aa' sound (Raagh-vee / राघवी) instead of English 'rag-vi'.
-            normalized_text = request.text
-            if is_hindi:
-                normalized_text = re.sub(r"\b[Rr]a+gh+vi\b", "राघवी", normalized_text)
-            else:
-                normalized_text = re.sub(r"\b[Rr]aghvi\b", "Raaghvi", normalized_text)
+            from app.services.voice.text_normalizer import say_own_name
+
+            normalized_text = say_own_name(request.text, is_hindi)
 
             # ── Emotion-driven voice settings ─────────────────────────────────
             emotion_key = (request.emotion or "neutral").lower().strip()
