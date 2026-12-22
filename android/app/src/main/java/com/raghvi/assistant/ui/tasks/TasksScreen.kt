@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
@@ -32,7 +31,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
@@ -61,7 +59,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -138,49 +135,22 @@ fun TasksScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Tasks", style = MaterialTheme.typography.titleLarge)
-                        val left = uiState.counts[TaskSection.TODAY] ?: 0
-                        val habitsLeft = uiState.tasks.count { it.kind == "habit" && TaskSections.isOpen(it) && !it.done_today }
-                        Text(
-                            when {
-                                uiState.tasks.isEmpty() && uiState.isLoading -> "Loading…"
-                                uiState.tasks.isEmpty() -> "Plan your day with Raghvi"
-                                left == 0 && habitsLeft == 0 -> "All done for today"
-                                else -> listOfNotNull(
-                                    if (left > 0) "$left left today" else null,
-                                    if (habitsLeft > 0) "$habitsLeft habit${if (habitsLeft == 1) "" else "s"} to tick" else null
-                                ).joinToString(" · ")
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            val left = uiState.counts[TaskSection.TODAY] ?: 0
+            val habitsLeft = uiState.tasks.count { it.kind == "habit" && TaskSections.isOpen(it) && !it.done_today }
+            com.raghvi.assistant.ui.components.RaghviTopBar(
+                title = "Tasks",
+                subtitle = when {
+                    uiState.tasks.isEmpty() && uiState.isLoading -> "Loading…"
+                    uiState.tasks.isEmpty() -> "Plan your day with Raghvi"
+                    left == 0 && habitsLeft == 0 -> "All done for today"
+                    else -> listOfNotNull(
+                        if (left > 0) "$left left today" else null,
+                        if (habitsLeft > 0) "$habitsLeft habit${if (habitsLeft == 1) "" else "s"} to tick" else null
+                    ).joinToString(" · ")
                 },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                actions = {
-                    if (uiState.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(end = Spacing.lg)
-                                .size(Sizes.iconMd),
-                            strokeWidth = Spacing.xxs
-                        )
-                    } else {
-                        IconButton(onClick = { viewModel.loadTasks() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-                        }
-                    }
-                }
+                onBack = onNavigateBack,
+                refreshing = uiState.isLoading,
+                onRefresh = { viewModel.loadTasks() }
             )
         },
         bottomBar = {

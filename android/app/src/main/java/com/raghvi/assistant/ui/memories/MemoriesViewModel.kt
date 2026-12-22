@@ -18,24 +18,25 @@ data class MemoriesUiState(
     val pendingMemories: List<MemoryItem> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedTab: Int = 0 // 0 = Approved, 1 = Pending Review
+    val selectedTab: Int = 0, // 0 = Approved, 1 = Pending Review
+    /** A new memory is being saved; the button waits so a double tap can't save it twice. */
+    val isSaving: Boolean = false
 )
 
 class MemoriesViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow(MemoriesUiState())
+    // Loading from the start; the screen loads whenever it comes into view, so memories
+    // saved from chat show up without a manual refresh.
+    private val _uiState = MutableStateFlow(MemoriesUiState(isLoading = true))
     val uiState: StateFlow<MemoriesUiState> = _uiState.asStateFlow()
-
-    init {
-        loadMemories()
-    }
 
     fun selectTab(tabIndex: Int) {
         _uiState.update { it.copy(selectedTab = tabIndex) }
     }
 
-    fun loadMemories() {
+    /** [error]: a failed change to show once the list is fresh again. */
+    fun loadMemories(error: String? = null) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = error) }
             try {
                 val approved = ApiClient.authApi.getApprovedMemories(limit = 100)
                 val pending = ApiClient.authApi.getPendingMemories()
@@ -50,7 +51,7 @@ class MemoriesViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = friendlyError(e, "We couldn't load your memories.")
+                        errorMessage = error ?: friendlyError(e, "We couldn't load your memories.")
                     )
                 }
             }
@@ -90,14 +91,20 @@ class MemoriesViewModel : ViewModel() {
         }
     }
 
-    fun createMemory(content: String) {
-        if (content.isBlank()) return
+    /** [onSaved] runs only once the memory is saved, so a failure keeps what was typed. */
+    fun createMemory(content: String, onSaved: () -> Unit = {}) {
+        if (content.isBlank() || _uiState.value.isSaving) return
+        _uiState.update { it.copy(isSaving = true) }
         viewModelScope.launch {
             try {
                 ApiClient.authApi.createMemory(MemoryCreateRequest(content = content.trim()))
+                _uiState.update { it.copy(isSaving = false) }
+                onSaved()
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't save that memory. Please try again.")) }
+                _uiState.update {
+                    it.copy(isSaving = false, errorMessage = friendlyError(e, "We couldn't save that memory. Please try again."))
+                }
             }
         }
     }
@@ -107,11 +114,13 @@ class MemoriesViewModel : ViewModel() {
         if (trimmed.isBlank()) return
         viewModelScope.launch {
             try {
-                ApiClient.authApi.deleteMemory(id)
+                // Save the new wording first: if that fails, the old memory is still there.
                 ApiClient.authApi.createMemory(MemoryCreateRequest(content = trimmed))
+                ApiClient.authApi.deleteMemory(id)
                 loadMemories()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that memory. Please try again.")) }
+                // Reload either way: the new wording may be saved even if the old one stayed.
+                loadMemories(friendlyError(e, "We couldn't update that memory. Please try again."))
             }
         }
     }
