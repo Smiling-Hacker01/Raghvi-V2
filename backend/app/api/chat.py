@@ -463,19 +463,25 @@ async def _understand_live_turn(
 
 
 async def _enqueue_extraction(
-    session: AsyncSession, user_id: str, msg: str, memory_result: MemoryCommandResult | None
+    session: AsyncSession,
+    user_id: str,
+    msg: str,
+    memory_result: MemoryCommandResult | None,
+    handled_now: bool = False,
 ) -> None:
     """Queue memory and task extraction for a live turn, as POST /chat/send does.
 
     Live voice is the app's default chat mode, and it used to save nothing the user
-    said. A handled remember/forget request is not re-extracted.
+    said. A handled remember/forget request is not re-extracted, and a command Raghvi
+    carried out this turn ("message Sahil", "check my mail") is not saved as a task.
     """
     from app.services.background_jobs import JobQueue
 
     payload = {"user_id": str(user_id), "message": msg}
     if memory_result is None:
         await JobQueue.enqueue(session, "extract_memories", payload)
-    await JobQueue.enqueue(session, "extract_tasks", payload)
+    if not handled_now:
+        await JobQueue.enqueue(session, "extract_tasks", payload)
 
 
 async def _build_live_system_prompt(
@@ -572,6 +578,7 @@ async def live_gemini_voice(
     sidecar_url = (settings.indicf5_endpoint_url or "").rstrip("/")
 
     memory_result = None
+    handled_now = False
     comm_context, action_proposal_dict = None, None
     if request.mode != "translate":
         from app.services.turn_requests import carry_out
@@ -580,6 +587,7 @@ async def live_gemini_voice(
         outcome = await carry_out(turn, msg, user_id, session, timezone)
         comm_context, action_proposal_dict = outcome.context, outcome.action
         memory_result = outcome.memory
+        handled_now = outcome.handled
 
     system_prompt = await _build_live_system_prompt(
         request.mode,
@@ -637,7 +645,7 @@ async def live_gemini_voice(
                 tokens_used=None,
             )
         )
-        await _enqueue_extraction(session, user_id, msg, memory_result)
+        await _enqueue_extraction(session, user_id, msg, memory_result, handled_now)
         await session.commit()
 
     cleaned_speech_text = clean_text_for_speech(spoken_source, is_hindi=True)
@@ -786,6 +794,7 @@ async def live_gemini_voice_stream(
     # The stream opens at once; understanding the request and looking things up happen
     # inside it, with a status event ("Checking your mail") while Raghvi looks.
     action_proposal_dict, memory_result, system_prompt = None, None, ""
+    handled_now = False
 
     conversation = None
     if not is_translate:
@@ -810,7 +819,7 @@ async def live_gemini_voice_stream(
         return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
     async def event_generator():
-        nonlocal action_proposal_dict, memory_result, system_prompt
+        nonlocal action_proposal_dict, memory_result, system_prompt, handled_now
         yield _sse("meta", {"user_message": msg})
         try:
             turn, timezone = None, None
@@ -819,6 +828,7 @@ async def live_gemini_voice_stream(
                 if turn.status:
                     yield _sse("status", {"text": turn.status})
             action_proposal_dict, memory_result, system_prompt = await prepare_turn(turn, timezone)
+            handled_now = turn is not None and turn.kind not in ("none", "memory")
         except Exception:
             logger.exception("Live turn lookup failed")
             # A memory command may already have run: the app must not resend it.
@@ -908,7 +918,7 @@ async def live_gemini_voice_stream(
                     tokens_used=None,
                 )
             )
-            await _enqueue_extraction(session, user_id, msg, memory_result)
+            await _enqueue_extraction(session, user_id, msg, memory_result, handled_now)
             await session.commit()
 
         yield _sse(

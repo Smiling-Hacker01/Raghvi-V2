@@ -99,8 +99,14 @@ def test_greeting_follows_the_users_clock():
         ({"briefing_last_sent": "2026-12-22"}, at(9), False),  # once a day
         ({"briefing_last_sent": "2026-12-21"}, at(9), True),
         ({"briefing_opt_in": False}, at(9), False),
-        ({"morning_time": "06:30"}, at(6, 45), False),  # inside quiet hours (22-7)
+        # A time picked inside quiet hours (22-7) is what the user asked for.
+        ({"morning_time": "06:30"}, at(6, 45), True),
         ({"morning_time": "06:30", "quiet_hours_end": 6}, at(6, 45), True),
+        # A late catch-up does not ring inside quiet hours.
+        ({"morning_time": "21:00"}, at(21, 30), True),
+        ({"morning_time": "21:00"}, at(22, 30), False),
+        ({"morning_time": "07:15"}, at(7, 10), False),  # before the picked time
+        ({"morning_time": "07:15"}, at(7, 15), True),
         ({"morning_time": "bad"}, at(8, 10), True),  # falls back to 8:00
     ],
 )

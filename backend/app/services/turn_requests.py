@@ -52,6 +52,9 @@ class TurnOutcome:
     context: str | None = None
     action: dict[str, Any] | None = None
     memory: Any = None  # MemoryCommandResult
+    # Raghvi acted on the request this turn (a WhatsApp card, an email check, an alarm):
+    # it is done or on screen, so it must not also be saved as a task for later.
+    handled: bool = False
 
 
 @dataclass
@@ -540,6 +543,7 @@ async def carry_out(
         outcome.memory = await handle_memory_command(user_id, message, session, command=memory)
     if request.kind in ("none", "memory"):
         return outcome
+    outcome.handled = True
     outcome.context, outcome.action = await _carry_out_command(request, user_id, session, timezone)
     return outcome
 

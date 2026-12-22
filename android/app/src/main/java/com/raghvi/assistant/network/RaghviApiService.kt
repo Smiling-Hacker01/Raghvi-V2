@@ -670,7 +670,7 @@ interface RaghviApiService {
 // M5 Data Models
 @Serializable
 data class BriefingPreferences(
-    val opt_in: Boolean = false,
+    val opt_in: Boolean = true,
     val quiet_hours_start: Int = 22,
     val quiet_hours_end: Int = 7,
     val morning_time: String = "08:00"
