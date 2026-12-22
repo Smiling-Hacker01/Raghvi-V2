@@ -363,6 +363,12 @@ data class CheckoutSessionResponse(
 )
 
 @Serializable
+data class ConfirmCheckoutRequest(val session_id: String)
+
+@Serializable
+data class ConfirmCheckoutResponse(val status: String, val plan_id: String? = null)
+
+@Serializable
 data class PlayVerifyRequest(
     val product_id: String,
     val purchase_token: String
@@ -611,6 +617,9 @@ interface RaghviApiService {
 
     @POST("/subscriptions/upgrade")
     suspend fun upgradeSubscription(@Body request: CheckoutSessionRequest): CheckoutSessionResponse
+
+    @POST("/subscriptions/confirm")
+    suspend fun confirmCheckout(@Body request: ConfirmCheckoutRequest): ConfirmCheckoutResponse
 
     @POST("/subscriptions/google-play/verify")
     suspend fun verifyGooglePlayPurchase(@Body request: PlayVerifyRequest): PlayVerifyResponse

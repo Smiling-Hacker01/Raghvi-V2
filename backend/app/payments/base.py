@@ -56,6 +56,11 @@ class SubscriptionData:
     status: str  # active, canceled, past_due, trialing, etc.
     current_period_end: int | None = None  # Unix timestamp
     plan_id: str | None = None
+    # The app user the subscription was created for, when the provider stores it.
+    user_id: str | None = None
+    # Where the first payment stands, for the app: "active" (paid), "processing" (paid,
+    # being confirmed), "not_paid" (checkout not completed) or "cancelled".
+    checkout_state: str | None = None
 
 
 @dataclass
@@ -121,6 +126,12 @@ class PaymentProvider(ABC):
     async def get_subscription(self, subscription_id: str) -> SubscriptionData:
         """Retrieve subscription from provider."""
         pass
+
+    async def confirm_checkout(self, session_id: str) -> SubscriptionData | None:
+        """The subscription a finished checkout created, read from the provider, so the
+        app doesn't have to wait for the webhook. None when this provider can't look a
+        checkout up by its session id (access then comes from the webhook)."""
+        return None
 
     @abstractmethod
     async def cancel_subscription(self, subscription_id: str) -> bool:

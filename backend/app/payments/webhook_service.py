@@ -153,6 +153,12 @@ class PaymentWebhookService:
             provider_name, subscription_id, session
         )
         if subscription is None:
+            # The first charge can arrive before the "activated" event: it carries the
+            # same subscription details, so access starts now instead of waiting.
+            if data.get("billing_reason") == "subscription_create" and data.get("user_id"):
+                return await PaymentWebhookService._subscription_created(
+                    provider_name, data, session
+                )
             return {"status": "not_found"}
         if data.get("billing_reason") == "subscription_create":
             return {"status": "success", "message": "Initial subscription payment"}

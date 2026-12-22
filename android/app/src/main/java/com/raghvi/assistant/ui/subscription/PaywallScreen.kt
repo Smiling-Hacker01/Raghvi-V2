@@ -145,7 +145,17 @@ fun PaywallScreen(
                         TrialBanner(daysRemaining = uiState.trialDaysRemaining)
                     }
 
-                    if (uiState.isPaidSubscriber) {
+                    uiState.checkoutState?.let { state ->
+                        Spacer(Modifier.height(Spacing.md))
+                        CheckoutStatusCard(
+                            state = state,
+                            onTryAgain = viewModel::tryAgain,
+                            onCheckAgain = viewModel::checkAgain,
+                            onDismiss = viewModel::dismissCheckout
+                        )
+                    }
+
+                    if (uiState.isPaidSubscriber && uiState.checkoutState == null) {
                         Spacer(Modifier.height(Spacing.md))
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -168,7 +178,10 @@ fun PaywallScreen(
                             saving = annualSaving(plan, uiState.plans),
                             isCurrent = plan.id == uiState.currentPlanId,
                             isSubmitting = uiState.submittingPlanId == plan.id,
-                            enabled = uiState.submittingPlanId == null && !uiState.isPaidSubscriber,
+                            // Not while a payment is being checked: it may already be paid.
+                            enabled = uiState.submittingPlanId == null && !uiState.isPaidSubscriber &&
+                                uiState.checkoutState != CheckoutState.CHECKING &&
+                                uiState.checkoutState != CheckoutState.CONFIRMING,
                             onSubscribe = { viewModel.startCheckout(plan) }
                         )
                         Spacer(Modifier.height(Spacing.lg))
