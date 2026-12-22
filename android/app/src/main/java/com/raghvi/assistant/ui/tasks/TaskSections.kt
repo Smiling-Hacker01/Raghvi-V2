@@ -12,7 +12,7 @@ import java.time.temporal.ChronoUnit
 enum class TaskSection(val label: String) {
     TODAY("Today"),
     HABITS("Habits"),
-    GOALS("Goals"),
+    GOALS("Goals & upcoming"),
     HISTORY("History")
 }
 
@@ -76,6 +76,25 @@ object TaskSections {
             days > 1L -> "$days days left"
             days == -1L -> "Overdue 1 day"
             else -> "Overdue ${-days} days"
+        }
+    }
+
+    /** The tab a new task shows up in, so the user sees it right after saving. */
+    fun sectionFor(kind: String, day: LocalDate?, today: LocalDate): TaskSection = when {
+        kind == "habit" -> TaskSection.HABITS
+        kind == "goal" -> TaskSection.GOALS
+        day != null && day.isAfter(today) -> TaskSection.GOALS
+        else -> TaskSection.TODAY
+    }
+
+    /** A picked day as the user reads it: "Today", "Tomorrow", "Thu, 24 Dec". */
+    fun dayLabel(day: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, day)) {
+        0L -> "Today"
+        1L -> "Tomorrow"
+        else -> {
+            val weekday = day.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+            val year = if (day.year != today.year) " ${day.year}" else ""
+            "$weekday, ${day.dayOfMonth} ${month(day)}$year"
         }
     }
 

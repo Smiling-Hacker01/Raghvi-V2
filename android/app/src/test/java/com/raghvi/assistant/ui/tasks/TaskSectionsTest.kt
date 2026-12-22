@@ -86,4 +86,22 @@ class TaskSectionsTest {
         assertEquals("6 PM", TaskSections.clock("18:00"))
         assertEquals("12:05 AM", TaskSections.clock("00:05"))
     }
+    @Test
+    fun `a new task opens the tab it shows up in`() {
+        val today = LocalDate.of(2026, 12, 22)
+        assertEquals(TaskSection.HABITS, TaskSections.sectionFor("habit", null, today))
+        assertEquals(TaskSection.GOALS, TaskSections.sectionFor("goal", null, today))
+        assertEquals(TaskSection.TODAY, TaskSections.sectionFor("task", null, today))
+        assertEquals(TaskSection.TODAY, TaskSections.sectionFor("task", today, today))
+        assertEquals(TaskSection.GOALS, TaskSections.sectionFor("task", today.plusDays(2), today))
+    }
+
+    @Test
+    fun `a picked day reads like a person would say it`() {
+        val today = LocalDate.of(2026, 12, 22)
+        assertEquals("Today", TaskSections.dayLabel(today, today))
+        assertEquals("Tomorrow", TaskSections.dayLabel(today.plusDays(1), today))
+        assertEquals("Thu, 24 Dec", TaskSections.dayLabel(today.plusDays(2), today))
+        assertEquals("Fri, 15 Jan 2027", TaskSections.dayLabel(LocalDate.of(2027, 1, 15), today))
+    }
 }
