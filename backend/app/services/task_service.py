@@ -154,6 +154,8 @@ class TaskService:
                 and_(
                     Task.id == task_uuid,
                     Task.user_id == user_id,
+                    # A deleted task can't be edited or ticked back to life.
+                    Task.deleted_at.is_(None),
                 )
             )
         )
@@ -215,7 +217,11 @@ class TaskService:
         """
         try:
             task = await session.scalar(
-                select(Task).where(Task.id == UUID(task_id), Task.user_id == user_id)
+                select(Task).where(
+                    Task.id == UUID(task_id),
+                    Task.user_id == user_id,
+                    Task.deleted_at.is_(None),
+                )
             )
         except ValueError as e:
             raise ValueError(f"Invalid task ID: {task_id}") from e

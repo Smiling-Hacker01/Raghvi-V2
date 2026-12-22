@@ -39,7 +39,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.raghvi.assistant.ui.tasks.TaskSections
 import com.raghvi.assistant.network.TaskItem
 import com.raghvi.assistant.ui.components.RaghviBottomBar
 import com.raghvi.assistant.ui.components.RaghviCard
@@ -64,6 +67,8 @@ fun TodayScreen(
     viewModel: TodayViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    // Reload on every return (e.g. from the Tasks screen or chat), not only the first visit.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     val dateLine = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH))
 
     Scaffold(
@@ -240,7 +245,8 @@ private fun TasksCard(
                 } else {
                     TaskGroup("Overdue", tasks.overdue, onComplete, urgent = true)
                     TaskGroup("Due today", tasks.dueToday, onComplete)
-                    TaskGroup("Coming up", tasks.later, onComplete)
+                    TaskGroup("Daily habits", tasks.habits, onComplete)
+                    TaskGroup("Goals & coming up", tasks.later, onComplete)
                 }
             }
         }
@@ -256,14 +262,16 @@ private fun TaskGroup(label: String, tasks: List<TaskItem>, onComplete: (String)
         color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     )
     val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
     tasks.forEach { task ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = false, onCheckedChange = { onComplete(task.id) })
             Column(modifier = Modifier.weight(1f)) {
                 Text(task.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                dueDate(task.due_date, zone)?.let { due ->
-                    MutedText("Due ${due.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))}")
-                }
+                // Same words as the Tasks screen; "Today" is already said by the group.
+                TaskSections.deadlineLabel(task, today, zone)
+                    ?.takeIf { it != "Today" }
+                    ?.let { MutedText(it) }
             }
         }
     }

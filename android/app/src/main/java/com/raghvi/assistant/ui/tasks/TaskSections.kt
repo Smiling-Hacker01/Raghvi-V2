@@ -2,17 +2,14 @@ package com.raghvi.assistant.ui.tasks
 
 import com.raghvi.assistant.network.TaskItem
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 
 /** The four views of the Tasks screen. */
 enum class TaskSection(val label: String) {
     TODAY("Today"),
     HABITS("Habits"),
-    GOALS("Goals & upcoming"),
+    GOALS("Goals"),
     HISTORY("History")
 }
 
@@ -27,17 +24,13 @@ object TaskSections {
     fun isOpen(task: TaskItem) = task.status in OPEN
 
     /** The local calendar day a task is due, or null. */
-    fun dueDay(task: TaskItem, zone: ZoneId): LocalDate? {
-        val raw = task.due_date ?: return null
-        return try {
-            LocalDateTime.parse(raw.removeSuffix("Z").substringBefore("+"))
-                .atOffset(ZoneOffset.UTC)
-                .atZoneSameInstant(zone)
-                .toLocalDate()
-        } catch (_: DateTimeParseException) {
-            null
-        }
-    }
+    fun dueDay(task: TaskItem, zone: ZoneId): LocalDate? = localDay(task.due_date, zone)
+
+    /**
+     * A server time as a day in [zone], or null. Bare timestamps are UTC; a timestamp with an
+     * offset (or "Z") is honoured; a plain date is taken as is.
+     */
+    fun localDay(raw: String?, zone: ZoneId): LocalDate? = com.raghvi.assistant.ui.today.dueDate(raw, zone)
 
     fun of(tasks: List<TaskItem>, section: TaskSection, today: LocalDate, zone: ZoneId): List<TaskItem> =
         when (section) {
@@ -63,14 +56,21 @@ object TaskSections {
 
     /** The deadline as the user reads it: "Today", "Tomorrow", "5 days left", "Overdue 2 days". */
     fun deadlineLabel(task: TaskItem, today: LocalDate, zone: ZoneId): String? {
+        if (!isOpen(task)) {
+            // History: what happened, and on which day.
+            val (word, day) = when (task.status) {
+                "completed" -> "Done" to (localDay(task.completed_at, zone) ?: dueDay(task, zone))
+                "failed" -> "Not done" to dueDay(task, zone)
+                else -> "Dropped" to null
+            }
+            return day?.let { "$word · ${it.dayOfMonth} ${month(it)}" } ?: word
+        }
         if (task.kind == "habit") {
             return task.remind_time?.let { "Every day at ${clock(it)}" } ?: "Every day"
         }
         val day = dueDay(task, zone) ?: return null
         val days = ChronoUnit.DAYS.between(today, day)
         return when {
-            task.status == "failed" -> "Not done (${day.dayOfMonth} ${month(day)})"
-            !isOpen(task) -> "${day.dayOfMonth} ${month(day)}"
             days == 0L -> "Today"
             days == 1L -> "Tomorrow"
             days > 1L -> "$days days left"

@@ -30,11 +30,9 @@ class TodayViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(TodayUiState())
     val uiState: StateFlow<TodayUiState> = _uiState.asStateFlow()
 
-    init {
-        refresh()
-    }
-
+    /** Called whenever the screen comes into view, so tasks changed elsewhere show up. */
     fun refresh() {
+        if (_uiState.value.isRefreshing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             val calendar = async { loadCalendar() }
@@ -51,9 +49,10 @@ class TodayViewModel : ViewModel() {
                 ApiClient.authApi.completeTask(id)
                 _uiState.update { it.copy(tasks = loadTasks()) }
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(actionError = friendlyError(e, "We couldn't complete that task. Please try again."))
-                }
+                // Reload too: the task may have been deleted or changed elsewhere.
+                val message = friendlyError(e, "We couldn't complete that task. Please try again.")
+                val fresh = loadTasks()
+                _uiState.update { it.copy(actionError = message, tasks = fresh) }
             }
         }
     }
