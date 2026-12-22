@@ -67,7 +67,7 @@ async def test_live_command_is_not_saved_as_a_task(
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    assert "extract_tasks" not in live_stubs
+    assert live_stubs == ["extract_turn facts=True tasks=False"]
 
 
 async def test_live_plain_message_still_looks_for_tasks(
@@ -83,7 +83,7 @@ async def test_live_plain_message_still_looks_for_tasks(
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    assert "extract_tasks" in live_stubs
+    assert live_stubs == ["extract_turn facts=True tasks=True"]
 
 
 async def test_streamed_command_is_not_saved_as_a_task(
@@ -101,7 +101,7 @@ async def test_streamed_command_is_not_saved_as_a_task(
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    assert "extract_tasks" not in live_stubs
+    assert live_stubs == ["extract_turn facts=True tasks=False"]
 
 
 # ---------------------------------------------------------------------------
@@ -187,4 +187,4 @@ async def test_streamed_plain_message_still_looks_for_tasks(
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    assert "extract_tasks" in live_stubs
+    assert live_stubs == ["extract_turn facts=True tasks=True"]

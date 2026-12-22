@@ -475,13 +475,12 @@ async def _enqueue_extraction(
     said. A handled remember/forget request is not re-extracted, and a command Raghvi
     carried out this turn ("message Sahil", "check my mail") is not saved as a task.
     """
-    from app.services.background_jobs import JobQueue
+    from app.services.background_jobs import enqueue_extraction
 
-    payload = {"user_id": str(user_id), "message": msg}
-    if memory_result is None:
-        await JobQueue.enqueue(session, "extract_memories", payload)
-    if not handled_now:
-        await JobQueue.enqueue(session, "extract_tasks", payload)
+    # One job, one model call for both (see background_jobs.enqueue_extraction).
+    await enqueue_extraction(
+        session, user_id, msg, facts=memory_result is None, tasks=not handled_now
+    )
 
 
 async def _build_live_system_prompt(

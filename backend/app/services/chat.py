@@ -291,15 +291,17 @@ class ChatService:
         if not skip_background_extraction:
             # Enqueue durable jobs — processed by the scheduler worker with retries,
             # so extraction survives restarts instead of being lost fire-and-forget.
-            from app.services.background_jobs import JobQueue
+            from app.services.background_jobs import enqueue_extraction
 
-            payload = {"user_id": str(user_id), "message": user_message_content}
             # A handled remember/forget request must not be re-extracted (it would be
             # saved again in different words, or re-saved right after being forgotten).
-            if memory_result is None:
-                await JobQueue.enqueue(session, "extract_memories", payload)
-            if not handled_now:
-                await JobQueue.enqueue(session, "extract_tasks", payload)
+            await enqueue_extraction(
+                session,
+                str(user_id),
+                user_message_content,
+                facts=memory_result is None,
+                tasks=not handled_now,
+            )
             await session.commit()
         else:
             # In tests: synchronous extraction

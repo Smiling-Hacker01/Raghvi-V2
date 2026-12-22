@@ -289,7 +289,7 @@ async def test_live_reply_is_told_what_was_added(
     assert resp.status_code == 200, resp.text
     assert '[TASK: ADDED]\nAdded to their task list: "Buy milk".' in _StubGemini.last_system_prompt
     # Already added: not extracted again in the background.
-    assert "extract_tasks" not in live_stubs
+    assert live_stubs == ["extract_turn facts=True tasks=False"]
 
 
 # --- noticed tasks (background) ------------------------------------------------------------
