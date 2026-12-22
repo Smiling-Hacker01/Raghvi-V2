@@ -162,8 +162,8 @@ fun MemoriesScreen(
                         OutlinedTextField(
                             value = newMemoryText,
                             onValueChange = { newMemoryText = it },
-                            placeholder = { Text("Tell Raghvi something to remember") },
-                            supportingText = { Text("e.g. \"Didi ka birthday 15 November ko hai\"") },
+                            placeholder = { Text("What should Raghvi remember?") },
+                            supportingText = { Text("Birthdays, likes and dislikes, people close to you") },
                             trailingIcon = {
                                 if (uiState.isSaving) {
                                     CircularProgressIndicator(modifier = Modifier.size(Sizes.iconMd), strokeWidth = Spacing.xxs)
