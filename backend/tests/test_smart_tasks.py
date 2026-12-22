@@ -117,6 +117,11 @@ def test_a_day_without_a_time_is_that_morning():
     assert due.describe(NOW) == "tomorrow"
 
 
+def test_a_part_of_the_day_is_not_a_clock_time():
+    due = resolve_due("kal", "morning", NOW)
+    assert due.at == datetime(2026, 12, 23, 9, tzinfo=IST) and due.has_time is False
+
+
 def test_due_is_stored_in_utc():
     due = resolve_due("2026-12-23", "5 pm", NOW)
     assert due.utc() == datetime(2026, 12, 23, 11, 30)
@@ -236,9 +241,9 @@ async def test_the_list_names_real_tasks_by_day(test_session, user):
     )
     await test_session.commit()
     context = await carry_out_task(TaskCommand(kind="view"), user_id, test_session, "UTC")
-    assert "[TASKS: THEIR LIST] (real data, 2 pending in all)" in context
+    assert "[TASKS: THEIR LIST] (real data, 2 open in all)" in context
     assert "Overdue: Old bill" in context
-    assert "No due date: Read a book" in context
+    assert "No date: Read a book" in context
     assert "Done thing" not in context
 
 
@@ -287,7 +292,9 @@ async def test_live_reply_is_told_what_was_added(
         "/chat/live-gemini-voice", json={"message": "add a task to buy milk"}, headers=auth_headers
     )
     assert resp.status_code == 200, resp.text
-    assert '[TASK: ADDED]\nAdded to their task list: "Buy milk".' in _StubGemini.last_system_prompt
+    assert '[TASK: ADDED]\nAdded to their list for today: "Buy milk".' in (
+        _StubGemini.last_system_prompt
+    )
     # Already added: not extracted again in the background.
     assert live_stubs == ["extract_turn facts=True tasks=False"]
 

@@ -7,6 +7,9 @@ import com.raghvi.assistant.network.TaskCreateRequest
 import com.raghvi.assistant.network.TaskItem
 import com.raghvi.assistant.network.TaskUpdateRequest
 import com.raghvi.assistant.network.friendlyError
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,34 +20,36 @@ data class TasksUiState(
     val tasks: List<TaskItem> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedFilter: String? = null, // null = all, "pending" = pending, "completed" = completed
-    val pendingCount: Int = 0,
-    val completedCount: Int = 0
-)
+    val section: TaskSection = TaskSection.TODAY,
+    val counts: Map<TaskSection, Int> = emptyMap()
+) {
+    fun visible(today: LocalDate, zone: ZoneId): List<TaskItem> = TaskSections.of(tasks, section, today, zone)
+}
 
 class TasksViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(TasksUiState())
     val uiState: StateFlow<TasksUiState> = _uiState.asStateFlow()
 
+    private val zone: ZoneId get() = ZoneId.systemDefault()
+    private val today: LocalDate get() = LocalDate.now(zone)
+
     init {
         loadTasks()
     }
 
-    fun setFilter(filter: String?) {
-        _uiState.update { it.copy(selectedFilter = filter) }
-        loadTasks(filter)
+    fun setSection(section: TaskSection) {
+        _uiState.update { it.copy(section = section) }
     }
 
-    fun loadTasks(filter: String? = _uiState.value.selectedFilter) {
+    fun loadTasks() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val response = ApiClient.authApi.getTasks(status = filter)
+                val response = ApiClient.authApi.getTasks()
                 _uiState.update {
                     it.copy(
                         tasks = response.tasks,
-                        pendingCount = response.pending_count,
-                        completedCount = response.completed_count,
+                        counts = TaskSections.counts(response.tasks, today, zone),
                         isLoading = false
                     )
                 }
@@ -59,11 +64,17 @@ class TasksViewModel : ViewModel() {
         }
     }
 
+    /**
+     * [kind]: "task", "habit" or "goal". [day]: the task's day or the goal's deadline (null:
+     * today for a task, a week for a goal). [remindTime]: a habit's daily "HH:MM".
+     */
     fun createTask(
         title: String,
         description: String? = null,
         priority: String = "medium",
-        dueDate: String? = null
+        kind: String = "task",
+        day: LocalDate? = null,
+        remindTime: String? = null
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
@@ -73,7 +84,9 @@ class TasksViewModel : ViewModel() {
                         title = title.trim(),
                         description = description?.takeIf { it.isNotBlank() }?.trim(),
                         priority = priority,
-                        due_date = dueDate?.takeIf { it.isNotBlank() }
+                        due_date = if (kind == "habit") null else day?.let { deadline(it) },
+                        kind = kind,
+                        remind_time = if (kind == "habit") remindTime else null
                     )
                 )
                 loadTasks()
@@ -89,7 +102,7 @@ class TasksViewModel : ViewModel() {
         description: String? = null,
         status: String? = null,
         priority: String? = null,
-        dueDate: String? = null
+        day: LocalDate? = null
     ) {
         viewModelScope.launch {
             try {
@@ -100,7 +113,7 @@ class TasksViewModel : ViewModel() {
                         description = description?.trim(),
                         status = status,
                         priority = priority,
-                        due_date = dueDate?.trim()
+                        due_date = day?.let { deadline(it) }
                     )
                 )
                 loadTasks()
@@ -110,6 +123,7 @@ class TasksViewModel : ViewModel() {
         }
     }
 
+    /** Done: a task or goal is closed; a habit is checked off for today. */
     fun completeTask(id: String) {
         viewModelScope.launch {
             try {
@@ -120,6 +134,9 @@ class TasksViewModel : ViewModel() {
             }
         }
     }
+
+    /** A task that wasn't done, given today again. */
+    fun tryAgainToday(id: String) = updateTask(id = id, status = "pending", day = today)
 
     fun deleteTask(id: String) {
         viewModelScope.launch {
@@ -135,4 +152,8 @@ class TasksViewModel : ViewModel() {
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
+
+    /** 9 AM of [day] in the phone's timezone, with its offset, as the server reads it. */
+    private fun deadline(day: LocalDate): String =
+        day.atTime(LocalTime.of(9, 0)).atZone(zone).toOffsetDateTime().toString()
 }

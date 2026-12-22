@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     # How often to look for users whose morning briefing is due (in their own time).
     # Every 5 minutes, so it arrives within minutes of the time the user picked.
     briefing_sweep_seconds: int = 300
+    # How often each user's day is closed in their own time: one-off tasks whose day
+    # ended become failed, missed habit days are written down, habit reminders are set.
+    task_day_sweep_seconds: int = 900
 
     # Push notifications (Firebase Cloud Messaging)
     fcm_project_id: str = ""

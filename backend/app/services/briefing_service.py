@@ -40,13 +40,24 @@ class DayPlan:
     """What the user has on today, from their calendar and tasks."""
 
     events: list[tuple[datetime, str]] = field(default_factory=list)  # (local start, title)
+    # One-off tasks for today: (local time if one was set, title).
     due_today: list[tuple[datetime | None, str]] = field(default_factory=list)
-    overdue: list[str] = field(default_factory=list)
+    overdue: list[str] = field(default_factory=list)  # still open, past their day/deadline
+    missed: list[str] = field(default_factory=list)  # one-off tasks not done yesterday
+    habits: list[str] = field(default_factory=list)  # daily habits not yet done today
+    goals: list[tuple[str, int]] = field(default_factory=list)  # (title, days left)
     calendar: str = CALENDAR_NOT_CONNECTED
 
     @property
     def is_empty(self) -> bool:
-        return not (self.events or self.due_today or self.overdue)
+        return not (
+            self.events
+            or self.due_today
+            or self.overdue
+            or self.missed
+            or self.habits
+            or self.goals
+        )
 
 
 # --- preferences --------------------------------------------------------------------------
@@ -128,6 +139,16 @@ def compose(plan: DayPlan) -> str:
     if plan.due_today:
         tasks = [f"{title} ({_clock(due)})" if due else title for due, title in plan.due_today]
         lines.append("Aaj ke kaam: " + _named(tasks) + ".")
+    if plan.habits:
+        lines.append("Roz ki aadatein: " + _named(plan.habits) + ".")
+    if plan.goals:
+        goals = [
+            f"{title} ({'aaj deadline' if days == 0 else f'{days} din baaki'})"
+            for title, days in plan.goals
+        ]
+        lines.append("Goals: " + _named(goals) + ".")
+    if plan.missed:
+        lines.append("Kal reh gaye: " + _named(plan.missed) + ".")
     if plan.overdue:
         lines.append("Pichhle pending: " + _named(plan.overdue) + ".")
     if plan.is_empty:
@@ -189,6 +210,11 @@ async def day_plan(user: User, session: AsyncSession, now_local: datetime) -> Da
     plan = DayPlan()
     plan.events, plan.calendar = await _calendar_events(user, session, now_local, day_end)
 
+    from app.models.task import OPEN_STATUSES, TaskKind
+    from app.services.task_lifecycle import RECENT, habit_states
+
+    tz = now_local.tzinfo
+    today = now_local.date()
     open_tasks = (
         await session.scalars(
             select(Task)
@@ -196,21 +222,53 @@ async def day_plan(user: User, session: AsyncSession, now_local: datetime) -> Da
                 and_(
                     Task.user_id == str(user.id),
                     Task.deleted_at.is_(None),
-                    Task.status != TaskStatus.COMPLETED,
-                    Task.due_date.is_not(None),
-                    Task.due_date < _naive_utc(day_end),
+                    Task.status.in_(OPEN_STATUSES),
                 )
             )
             .order_by(Task.due_date)
         )
     ).all()
     now_utc = _naive_utc(now_local)
+    states = await habit_states(list(open_tasks), today, session)
+    goals: list[tuple[datetime, str]] = []
     for task in open_tasks:
-        if task.due_date < now_utc:
+        if task.kind == TaskKind.HABIT:
+            if not states[task.id].done_today:
+                plan.habits.append(task.title)
+            continue
+        if task.due_date is None:
+            continue
+        due = task.due_date.replace(tzinfo=UTC).astimezone(tz)
+        if task.kind == TaskKind.GOAL:
+            if task.due_date < now_utc:
+                plan.overdue.append(task.title)
+            else:
+                goals.append((due, task.title))
+        elif due.date() < today:
             plan.overdue.append(task.title)
-        else:
-            due = task.due_date.replace(tzinfo=UTC).astimezone(now_local.tzinfo)
-            plan.due_today.append((due, task.title))
+        elif due.date() == today:
+            # A task given only a day is due at 9 AM, with no time of its own to name.
+            has_time = (due.hour, due.minute) != (9, 0)
+            plan.due_today.append((due if has_time else None, task.title))
+    plan.goals = [(title, (due.date() - today).days) for due, title in goals[:3]]
+
+    since = now_utc - RECENT
+    yesterday = today - timedelta(days=1)
+    failed = (
+        await session.scalars(
+            select(Task).where(
+                Task.user_id == str(user.id),
+                Task.deleted_at.is_(None),
+                Task.status == TaskStatus.FAILED,
+                Task.failed_at >= since,
+            )
+        )
+    ).all()
+    plan.missed = [
+        t.title
+        for t in failed
+        if t.due_date and t.due_date.replace(tzinfo=UTC).astimezone(tz).date() == yesterday
+    ]
     return plan
 
 

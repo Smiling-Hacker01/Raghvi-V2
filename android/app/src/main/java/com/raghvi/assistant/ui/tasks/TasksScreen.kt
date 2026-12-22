@@ -7,9 +7,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +34,9 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,11 +69,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
 import com.raghvi.assistant.network.TaskItem
+import java.time.LocalDate
+import java.time.ZoneId
 import com.raghvi.assistant.ui.components.RaghviEmptyState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,7 +96,31 @@ fun TasksScreen(
     var newTitle by remember { mutableStateOf("") }
     var newDescription by remember { mutableStateOf("") }
     var newPriority by remember { mutableStateOf("medium") }
-    var newDueDate by remember { mutableStateOf("") }
+    var newKind by remember { mutableStateOf("task") }
+    var newDay by remember { mutableStateOf<LocalDate?>(null) }
+    var newTime by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+
+    fun resetForm() {
+        newTitle = ""
+        newDescription = ""
+        newDay = null
+        newTime = null
+        newKind = "task"
+        newPriority = "medium"
+        isCreateExpanded = false
+    }
+
+    fun pickDay(start: LocalDate?, onPicked: (LocalDate) -> Unit) {
+        val from = start ?: today
+        DatePickerDialog(
+            context,
+            { _, y, mo, d -> onPicked(LocalDate.of(y, mo + 1, d)) },
+            from.year, from.monthValue - 1, from.dayOfMonth
+        ).apply { datePicker.minDate = System.currentTimeMillis() - 1000 }.show()
+    }
 
     // Edit Task Dialog state
     var editingTask by remember { mutableStateOf<TaskItem?>(null) }
@@ -223,40 +260,77 @@ fun TasksScreen(
                             )
                             Spacer(modifier = Modifier.height(Spacing.sm))
 
-                            // Due Date & Priority row
+                            // What kind of task
+                            Text("Type", style = MaterialTheme.typography.labelSmall)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                modifier = Modifier.padding(top = Spacing.xs)
                             ) {
-                                OutlinedTextField(
-                                    value = newDueDate,
-                                    onValueChange = { newDueDate = it },
-                                    label = { Text("Due Date") },
-                                    placeholder = { Text("e.g. 2026-10-20") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true
-                                )
+                                listOf("task" to "One-time", "habit" to "Daily habit", "goal" to "Goal").forEach { (k, label) ->
+                                    FilterChip(
+                                        selected = newKind == k,
+                                        onClick = { newKind = k },
+                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            Text(
+                                when (newKind) {
+                                    "habit" -> "Repeats every day. Tick it daily to build a streak."
+                                    "goal" -> "A bigger aim with a deadline. Raghvi checks in if it slips."
+                                    else -> "Done once. If it isn't done by the end of its day, it's marked missed."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = Spacing.xs)
+                            )
+                            Spacer(modifier = Modifier.height(Spacing.sm))
 
-                                Column(modifier = Modifier.weight(1.2f)) {
-                                    Text("Priority", style = MaterialTheme.typography.labelSmall)
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                                        modifier = Modifier.padding(top = Spacing.xs)
-                                    ) {
-                                        listOf("low", "medium", "high").forEach { p ->
-                                            val isSelected = newPriority.equals(p, ignoreCase = true)
-                                            FilterChip(
-                                                selected = isSelected,
-                                                onClick = { newPriority = p },
-                                                label = {
-                                                    Text(
-                                                        p.replaceFirstChar { it.uppercase() },
-                                                        style = MaterialTheme.typography.labelSmall
-                                                    )
-                                                }
+                            // When: a day for a task, a deadline for a goal, a daily time for a habit
+                            if (newKind == "habit") {
+                                OutlinedButton(onClick = {
+                                    val (h, m) = (newTime ?: "07:00").split(":").map { it.toInt() }
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute -> newTime = "%02d:%02d".format(hour, minute) },
+                                        h, m, DateFormat.is24HourFormat(context)
+                                    ).show()
+                                }) {
+                                    Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+                                    Spacer(modifier = Modifier.width(Spacing.xs))
+                                    Text(newTime?.let { "Remind daily at ${TaskSections.clock(it)}" } ?: "Daily reminder (optional)")
+                                }
+                            } else {
+                                OutlinedButton(onClick = { pickDay(newDay) { newDay = it } }) {
+                                    Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+                                    Spacer(modifier = Modifier.width(Spacing.xs))
+                                    Text(
+                                        when {
+                                            newDay != null -> (if (newKind == "goal") "Deadline: " else "Day: ") + TaskSections.dayLabel(newDay!!, today)
+                                            newKind == "goal" -> "Deadline (default: 7 days)"
+                                            else -> "Day (default: today)"
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(Spacing.sm))
+
+                            Text("Priority", style = MaterialTheme.typography.labelSmall)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                modifier = Modifier.padding(top = Spacing.xs)
+                            ) {
+                                listOf("low", "medium", "high").forEach { p ->
+                                    FilterChip(
+                                        selected = newPriority.equals(p, ignoreCase = true),
+                                        onClick = { newPriority = p },
+                                        label = {
+                                            Text(
+                                                p.replaceFirstChar { it.uppercase() },
+                                                style = MaterialTheme.typography.labelSmall
                                             )
                                         }
-                                    }
+                                    )
                                 }
                             }
 
@@ -265,27 +339,22 @@ fun TasksScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(onClick = {
-                                    newTitle = ""
-                                    newDescription = ""
-                                    newDueDate = ""
-                                    isCreateExpanded = false
-                                }) {
+                                TextButton(onClick = { resetForm() }) {
                                     Text("Cancel")
                                 }
                                 Spacer(modifier = Modifier.width(Spacing.sm))
                                 Button(
                                     onClick = {
+                                        viewModel.setSection(TaskSections.sectionFor(newKind, newDay, today))
                                         viewModel.createTask(
                                             title = newTitle,
                                             description = newDescription,
                                             priority = newPriority,
-                                            dueDate = newDueDate
+                                            kind = newKind,
+                                            day = newDay,
+                                            remindTime = newTime
                                         )
-                                        newTitle = ""
-                                        newDescription = ""
-                                        newDueDate = ""
-                                        isCreateExpanded = false
+                                        resetForm()
                                     },
                                     enabled = newTitle.isNotBlank()
                                 ) {
@@ -297,31 +366,31 @@ fun TasksScreen(
                 }
             }
 
-            // Filter Chips Bar
+            // Sections: today's tasks, daily habits, goals (and later days), history
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
             ) {
-                FilterChip(
-                    selected = uiState.selectedFilter == null,
-                    onClick = { viewModel.setFilter(null) },
-                    label = { Text("All (${uiState.tasks.size})") }
-                )
-                FilterChip(
-                    selected = uiState.selectedFilter == "pending",
-                    onClick = { viewModel.setFilter("pending") },
-                    label = { Text("Pending (${uiState.pendingCount})") }
-                )
-                FilterChip(
-                    selected = uiState.selectedFilter == "completed",
-                    onClick = { viewModel.setFilter("completed") },
-                    label = { Text("Completed (${uiState.completedCount})") }
-                )
+                TaskSection.entries.forEach { section ->
+                    FilterChip(
+                        selected = uiState.section == section,
+                        onClick = { viewModel.setSection(section) },
+                        label = {
+                            Text(
+                                "${section.label} ${uiState.counts[section] ?: 0}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
             }
 
             // Task List
+            val visible = uiState.visible(today, zone)
             if (uiState.isLoading && uiState.tasks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -332,15 +401,24 @@ fun TasksScreen(
                     onRefresh = { viewModel.loadTasks() },
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (uiState.tasks.isEmpty()) {
+                    if (visible.isEmpty()) {
                         val isError = uiState.errorMessage != null
                         RaghviEmptyState(
                             icon = if (isError) Icons.Default.CloudOff else Icons.Default.TaskAlt,
-                            title = if (isError) "Can't load your tasks" else "No tasks here yet",
+                            title = if (isError) "Can't load your tasks" else when (uiState.section) {
+                                TaskSection.TODAY -> "Nothing left for today"
+                                TaskSection.HABITS -> "No daily habits yet"
+                                TaskSection.GOALS -> "No goals or upcoming tasks"
+                                TaskSection.HISTORY -> "Nothing finished yet"
+                            },
                             subtitle = if (isError)
                                 "Check your connection and pull down to try again."
-                            else
-                                "Add one above, or just ask Raghvi to remember it for you.",
+                            else when (uiState.section) {
+                                TaskSection.HABITS -> "Tell Raghvi \"roz subah gym track karna\", or add one above."
+                                TaskSection.GOALS -> "Tell Raghvi a goal and its deadline, or add one above."
+                                TaskSection.HISTORY -> "Done and missed tasks show up here."
+                                TaskSection.TODAY -> "Add one above, or just tell Raghvi."
+                            },
                             actionLabel = if (isError) "Try again" else null,
                             onAction = if (isError) ({ viewModel.loadTasks() }) else null
                         )
@@ -351,9 +429,11 @@ fun TasksScreen(
                                 .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
                             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
-                            items(uiState.tasks, key = { it.id }) { task ->
+                            items(visible, key = { it.id }) { task ->
                                 TaskCard(
                                     task = task,
+                                    today = today,
+                                    zone = zone,
                                     onToggleComplete = {
                                         val isCurrentlyCompleted = task.status.equals("completed", ignoreCase = true)
                                         if (isCurrentlyCompleted) {
@@ -362,6 +442,7 @@ fun TasksScreen(
                                             viewModel.completeTask(task.id)
                                         }
                                     },
+                                    onTryAgain = { viewModel.tryAgainToday(task.id) },
                                     onEdit = { editingTask = task },
                                     onDelete = { taskToDelete = task }
                                 )
@@ -382,7 +463,7 @@ fun TasksScreen(
         var editDesc by remember { mutableStateOf(task.description ?: "") }
         var editPriority by remember { mutableStateOf(task.priority) }
         var editStatus by remember { mutableStateOf(task.status) }
-        var editDueDate by remember { mutableStateOf(task.due_date ?: "") }
+        var editDay by remember { mutableStateOf(TaskSections.dueDay(task, zone)) }
 
         AlertDialog(
             onDismissRequest = { editingTask = null },
@@ -403,13 +484,19 @@ fun TasksScreen(
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 3
                     )
-                    OutlinedTextField(
-                        value = editDueDate,
-                        onValueChange = { editDueDate = it },
-                        label = { Text("Due Date (YYYY-MM-DD)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+                    if (task.kind != "habit") {
+                        OutlinedButton(
+                            onClick = { pickDay(editDay?.takeIf { !it.isBefore(today) }) { editDay = it } },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+                            Spacer(modifier = Modifier.width(Spacing.xs))
+                            Text(
+                                (if (task.kind == "goal") "Deadline: " else "Day: ") +
+                                    (editDay?.let { TaskSections.dayLabel(it, today) } ?: "Not set")
+                            )
+                        }
+                    }
 
                     // Priority row
                     Text("Priority", style = MaterialTheme.typography.labelSmall)
@@ -423,15 +510,17 @@ fun TasksScreen(
                         }
                     }
 
-                    // Status row
-                    Text("Status", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        listOf("pending", "in_progress", "completed").forEach { st ->
-                            FilterChip(
-                                selected = editStatus.equals(st, ignoreCase = true),
-                                onClick = { editStatus = st },
-                                label = { Text(st.replace("_", " ").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
-                            )
+                    // Status row (a habit stays open; it is ticked off day by day)
+                    if (task.kind != "habit") {
+                        Text("Status", style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            listOf("pending" to "To do", "in_progress" to "In progress", "completed" to "Done").forEach { (st, label) ->
+                                FilterChip(
+                                    selected = editStatus.equals(st, ignoreCase = true),
+                                    onClick = { editStatus = st },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
                         }
                     }
                 }
@@ -443,9 +532,11 @@ fun TasksScreen(
                             id = task.id,
                             title = editTitle,
                             description = editDesc,
-                            status = editStatus,
+                            // A failed task given a new day is open again; otherwise send only a picked change.
+                            status = if (task.status == "failed" && editDay != TaskSections.dueDay(task, zone)) "pending"
+                            else editStatus.takeIf { it != task.status },
                             priority = editPriority,
-                            dueDate = editDueDate
+                            day = editDay
                         )
                         editingTask = null
                     },
@@ -491,14 +582,22 @@ fun TasksScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskCard(
     task: TaskItem,
+    today: LocalDate,
+    zone: ZoneId,
     onToggleComplete: () -> Unit,
+    onTryAgain: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isCompleted = task.status.equals("completed", ignoreCase = true)
+    val isHabit = task.kind == "habit"
+    val isFailed = task.status == "failed"
+    // A habit looks done once today is checked off; it stays open for tomorrow.
+    val isCompleted = task.status.equals("completed", ignoreCase = true) || (isHabit && task.done_today)
+    val isLate = TaskSections.isLate(task, today, zone)
 
     Card(
         modifier = Modifier
@@ -522,13 +621,25 @@ fun TaskCard(
                 .padding(Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(
-                checked = isCompleted,
-                onCheckedChange = { onToggleComplete() },
-                colors = CheckboxDefaults.colors(
-                    checkedColor = MaterialTheme.colorScheme.primary
+            if (isFailed) {
+                IconButton(onClick = onTryAgain) {
+                    Icon(
+                        Icons.Default.Replay,
+                        contentDescription = "Try again today",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            } else {
+                Checkbox(
+                    checked = isCompleted,
+                    // A habit is checked off for today only; it can't be un-checked here.
+                    enabled = !(isHabit && task.done_today) && task.status != "archived",
+                    onCheckedChange = { onToggleComplete() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = MaterialTheme.colorScheme.primary
+                    )
                 )
-            )
+            }
 
             Column(
                 modifier = Modifier
@@ -557,10 +668,10 @@ fun TaskCard(
 
                 Spacer(modifier = Modifier.height(Spacing.sm))
 
-                // Metadata Badges (Priority & Due Date)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                // Metadata badges (priority, deadline, streak) wrap on narrow screens
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
                 ) {
                     val priorityColor = when (task.priority.lowercase()) {
                         "high" -> MaterialTheme.colorScheme.error
@@ -592,27 +703,56 @@ fun TaskCard(
                         }
                     }
 
-                    if (!task.due_date.isNullOrBlank()) {
+                    TaskSections.deadlineLabel(task, today, zone)?.let { label ->
+                        val warn = isFailed || isLate
+                        val tint = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                            color = tint.copy(alpha = 0.1f)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CalendarToday,
+                                    imageVector = if (isHabit) Icons.Default.Schedule else Icons.Default.CalendarToday,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = tint,
                                     modifier = Modifier.size(Sizes.iconXs)
                                 )
                                 Spacer(modifier = Modifier.width(Spacing.xs))
                                 Text(
-                                    task.due_date.take(10),
+                                    label,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = tint,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (isHabit && task.streak > 0) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = RaghviTheme.colors.warning.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = RaghviTheme.colors.warning,
+                                    modifier = Modifier.size(Sizes.iconXs)
+                                )
+                                Spacer(modifier = Modifier.width(Spacing.xs))
+                                Text(
+                                    "${task.streak}-day streak",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RaghviTheme.colors.warning
                                 )
                             }
                         }

@@ -46,6 +46,8 @@ Action = Literal[
     "forget",
     "add_task",
     "complete_task",
+    "reschedule_task",
+    "drop_task",
     "view_tasks",
     "unsupported",
 ]
@@ -94,6 +96,7 @@ class UnderstoodRequest(BaseModel):
     # Tasks: what to do (add) or which one (complete), and how important.
     task: str | None = None
     priority: Literal["low", "medium", "high", "urgent"] | None = None
+    task_kind: Literal["task", "habit", "goal"] | None = None
     # Something Raghvi can't do (yet): a few words saying what it was.
     unsupported_what: str | None = None
 
@@ -137,13 +140,26 @@ ACTIONS (pick exactly one):
 - add_task: they want something on their to-do list, or to be reminded to do something
   later ("remind me to pay rent on Friday", "kal 5 baje Sahil ko call karna yaad dila
   dena", "task add karo report bhejna", "doodh lana list mein daal do", "mujhe parso
-  tak assignment submit karna hai, yaad dilana"). task = the thing to do, short, in their
-  words and script, without the day/time words ("Sahil ko call karna", "Pay rent").
-  date and time if they said them. priority high/urgent only if they say it is
-  important/urgent/zaroori. An alarm is only when they say alarm or waking up.
-- complete_task: they say a task on their list is done, or ask to tick/mark/remove it
-  ("rent wala task ho gaya", "mark gym as done", "bill bhar diya, task hata do"). task =
-  the words identifying it.
+  tak assignment submit karna hai, yaad dilana", "roz subah 6 baje gym jaana hai, track
+  karna", "is mahine ke end tak Python seekhna hai"). task = the thing to do, short, in
+  their words and script, without the day/time words ("Sahil ko call karna", "Pay rent").
+  task_kind:
+    task  = a one-off thing done in one go on one day (bill, call, buy milk, submit).
+    habit = something to do every day (roz, daily, har din, every morning). No date.
+    goal  = bigger work over days or weeks with a deadline (learn, finish a project,
+            prepare for an exam, lose weight).
+  date and time if they said them (for a habit, time = its daily time). priority
+  high/urgent only if they say it is important/urgent/zaroori. An alarm is only when they
+  say alarm or waking up.
+- complete_task: they say a task on their list is done, or ask to tick/mark it ("rent
+  wala task ho gaya", "mark gym as done", "aaj ka gym ho gaya"). task = the words
+  identifying it.
+- reschedule_task: move a task to another day or give a goal more time ("rent wala kal
+  pe shift kar do", "haan kal subah rakh do" after Raghvi asked about a task, "Python ki
+  deadline 15 Jan kar do"). task = which one (from the conversation if they say "woh" /
+  "it" or answer Raghvi's question); date and/or time = the new one.
+- drop_task: they no longer want a task or habit ("gym wala chhod do", "rent task hata
+  do", "stop tracking padhai"). task = which one.
 - view_tasks: they ask what is on their task/to-do list or what they have to do
   ("mere tasks batao", "aaj kya kya karna hai", "what's pending"). date if they name a day.
 - remember: they ask Raghvi to remember something. memory = what, in their words.
@@ -165,7 +181,9 @@ RULES:
   form for that whole request with everything said so far. If the latest message is
   about something else, ignore the old request.
 - If they ask for two things, fill in the first one only.
-- date: YYYY-MM-DD from the table above, only if they said a day. Never guess one.
+- date: YYYY-MM-DD, only if they said a day: from the table above for the next two weeks;
+  for a later day they name ("15 January", "end of the month") work out the exact date.
+  "kal subah", "kal shaam" have the day kal (tomorrow). Never guess a day.
 - time: "6:30 am" / "6 pm" style when morning/evening is clear (subah, shaam, raat,
   dopahar, am, pm, or a 24-hour time); "6 baje" / "6:30 baje" when it is not. Never guess
   morning or evening. Empty if no time was said.
