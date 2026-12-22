@@ -71,14 +71,18 @@ fun zoneOrDefault(name: String?): ZoneId =
 data class TodayTasks(
     val overdue: List<TaskItem>,
     val dueToday: List<TaskItem>,
-    val later: List<TaskItem>
+    val later: List<TaskItem>,
+    /** Daily habits not yet ticked off today. */
+    val habits: List<TaskItem> = emptyList()
 ) {
-    val isEmpty: Boolean get() = overdue.isEmpty() && dueToday.isEmpty() && later.isEmpty()
+    val isEmpty: Boolean
+        get() = overdue.isEmpty() && dueToday.isEmpty() && later.isEmpty() && habits.isEmpty()
 }
 
 /**
- * Splits open tasks into overdue, due today and the rest (undated or later), soonest first.
- * Completed tasks are left out. [laterLimit] keeps the screen short; the Tasks screen has all.
+ * Splits open tasks into overdue, due today (a one-off with no date is for today), daily habits
+ * still to tick, and the rest (goals and later days), soonest first. Done, missed and dropped
+ * tasks are left out. [laterLimit] keeps the screen short; the Tasks screen has all.
  */
 fun todayTasks(
     tasks: List<TaskItem>,
@@ -86,15 +90,17 @@ fun todayTasks(
     zone: ZoneId,
     laterLimit: Int = 3
 ): TodayTasks {
-    val open = tasks.filter { it.status != "completed" }
-    val dated = open.mapNotNull { task -> dueDate(task.due_date, zone)?.let { task to it } }
+    val open = tasks.filter { it.status == "pending" || it.status == "in_progress" }
+    val habits = open.filter { it.kind == "habit" && !it.done_today }.sortedBy { it.remind_time ?: "99:99" }
+    val rest = open.filter { it.kind != "habit" }
+    val dated = rest.mapNotNull { task -> dueDate(task.due_date, zone)?.let { task to it } }
         .sortedBy { it.second }
     val overdue = dated.filter { it.second < today }.map { it.first }
     val dueToday = dated.filter { it.second == today }.map { it.first }
     val upcoming = dated.filter { it.second > today }.map { it.first }
     val datedIds = dated.map { it.first.id }.toSet()
-    val undated = open.filter { it.id !in datedIds }
-    return TodayTasks(overdue, dueToday, (upcoming + undated).take(laterLimit))
+    val (undatedToday, undatedLater) = rest.filter { it.id !in datedIds }.partition { it.kind == "task" }
+    return TodayTasks(overdue, dueToday + undatedToday, (upcoming + undatedLater).take(laterLimit), habits)
 }
 
 /**

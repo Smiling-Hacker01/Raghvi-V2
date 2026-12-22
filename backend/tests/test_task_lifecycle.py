@@ -555,6 +555,23 @@ async def test_api_trying_a_failed_task_again_counts_the_move(
     assert again["reschedule_count"] == 1
 
 
+async def test_api_a_deleted_task_cannot_be_ticked_or_edited(
+    client: AsyncClient, auth_headers: dict
+):
+    """A stale screen ticking a task the user already deleted must not bring it back."""
+    for kind in ("task", "habit"):
+        task = (
+            await client.post("/tasks", json={"title": "Milk", "kind": kind}, headers=auth_headers)
+        ).json()
+        url = f"/tasks/{task['id']}"
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        ticked = await client.post(f"{url}/complete", headers=auth_headers)
+        edited = await client.patch(url, json={"title": "Eggs"}, headers=auth_headers)
+        assert ticked.status_code == 404 and edited.status_code == 404
+    listed = (await client.get("/tasks", headers=auth_headers)).json()
+    assert listed["tasks"] == [] and listed["total"] == 0
+
+
 def test_default_due_per_kind():
     now = datetime(2026, 12, 22, 20, tzinfo=IST)
     assert default_due("habit", "Asia/Kolkata", now) is None

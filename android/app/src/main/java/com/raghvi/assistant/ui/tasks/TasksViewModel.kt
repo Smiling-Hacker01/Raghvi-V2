@@ -21,45 +21,50 @@ data class TasksUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val section: TaskSection = TaskSection.TODAY,
-    val counts: Map<TaskSection, Int> = emptyMap()
+    val counts: Map<TaskSection, Int> = emptyMap(),
+    /** A new task is being saved; the Save button waits so a double tap can't add it twice. */
+    val isSaving: Boolean = false
 ) {
     fun visible(today: LocalDate, zone: ZoneId): List<TaskItem> = TaskSections.of(tasks, section, today, zone)
 }
 
 class TasksViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow(TasksUiState())
+    // Loading from the start, so the empty state never flashes before the first load.
+    private val _uiState = MutableStateFlow(TasksUiState(isLoading = true))
     val uiState: StateFlow<TasksUiState> = _uiState.asStateFlow()
 
     private val zone: ZoneId get() = ZoneId.systemDefault()
     private val today: LocalDate get() = LocalDate.now(zone)
-
-    init {
-        loadTasks()
-    }
 
     fun setSection(section: TaskSection) {
         _uiState.update { it.copy(section = section) }
     }
 
     fun loadTasks() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            try {
-                val response = ApiClient.authApi.getTasks()
-                _uiState.update {
-                    it.copy(
-                        tasks = response.tasks,
-                        counts = TaskSections.counts(response.tasks, today, zone),
-                        isLoading = false
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = friendlyError(e, "We couldn't load your tasks.")
-                    )
-                }
+        viewModelScope.launch { reload() }
+    }
+
+    /**
+     * Fetches the list again. [error] is a failed change to show once the list is fresh, so a
+     * task that was already gone (deleted elsewhere) disappears instead of lingering.
+     */
+    private suspend fun reload(error: String? = null) {
+        _uiState.update { it.copy(isLoading = true, errorMessage = error) }
+        try {
+            val response = ApiClient.authApi.getTasks()
+            _uiState.update {
+                it.copy(
+                    tasks = response.tasks,
+                    counts = TaskSections.counts(response.tasks, today, zone),
+                    isLoading = false
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = error ?: friendlyError(e, "We couldn't load your tasks.")
+                )
             }
         }
     }
@@ -74,9 +79,11 @@ class TasksViewModel : ViewModel() {
         priority: String = "medium",
         kind: String = "task",
         day: LocalDate? = null,
-        remindTime: String? = null
+        remindTime: String? = null,
+        onSaved: () -> Unit = {}
     ) {
-        if (title.isBlank()) return
+        if (title.isBlank() || _uiState.value.isSaving) return
+        _uiState.update { it.copy(isSaving = true) }
         viewModelScope.launch {
             try {
                 ApiClient.authApi.createTask(
@@ -89,9 +96,13 @@ class TasksViewModel : ViewModel() {
                         remind_time = if (kind == "habit") remindTime else null
                     )
                 )
-                loadTasks()
+                // Show the tab the new task lands in, and clear the form only once it's saved.
+                _uiState.update { it.copy(isSaving = false, section = TaskSections.sectionFor(kind, day, today)) }
+                onSaved()
+                reload()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't create that task. Please try again.")) }
+                _uiState.update { it.copy(isSaving = false) }
+                reload(friendlyError(e, "We couldn't create that task. Please try again."))
             }
         }
     }
@@ -118,7 +129,7 @@ class TasksViewModel : ViewModel() {
                 )
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that task. Please try again.")) }
+                reload(friendlyError(e, "We couldn't update that task. Please try again."))
             }
         }
     }
@@ -130,7 +141,7 @@ class TasksViewModel : ViewModel() {
                 ApiClient.authApi.completeTask(id)
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't update that task. Please try again.")) }
+                reload(friendlyError(e, "We couldn't update that task. Please try again."))
             }
         }
     }
@@ -144,7 +155,7 @@ class TasksViewModel : ViewModel() {
                 ApiClient.authApi.deleteTask(id)
                 loadTasks()
             } catch (e: Exception) {
-                _uiState.update { it.copy(errorMessage = friendlyError(e, "We couldn't delete that task. Please try again.")) }
+                reload(friendlyError(e, "We couldn't delete that task. Please try again."))
             }
         }
     }

@@ -39,6 +39,9 @@ class TaskSectionsTest {
         // 20:00 UTC on the 22nd is already the 23rd in India.
         assertEquals(LocalDate.of(2026, 12, 23), TaskSections.dueDay(task("a", due = "2026-12-22T20:00:00"), zone))
         assertNull(TaskSections.dueDay(task("b", due = "garbage"), zone))
+        // An offset is honoured, not dropped: 23:30 IST on the 22nd stays the 22nd.
+        assertEquals(LocalDate.of(2026, 12, 22), TaskSections.dueDay(task("c", due = "2026-12-22T23:30:00+05:30"), zone))
+        assertEquals(LocalDate.of(2026, 12, 23), TaskSections.dueDay(task("d", due = "2026-12-22T20:00:00Z"), zone))
     }
 
     @Test
@@ -69,7 +72,12 @@ class TaskSectionsTest {
         assertEquals("Tomorrow", label(task("a", due = at9(23))))
         assertEquals("8 days left", label(task("a", kind = "goal", due = at9(30))))
         assertEquals("Overdue 2 days", label(task("a", kind = "goal", due = at9(20))))
-        assertEquals("Not done (21 Dec)", label(task("a", status = "failed", due = at9(21))))
+        assertEquals("Not done · 21 Dec", label(task("a", status = "failed", due = at9(21))))
+        assertEquals("Dropped", label(task("a", status = "archived", due = at9(21))))
+        assertEquals("Dropped", label(task("a", kind = "habit", status = "archived")))
+        val done = task("a", status = "completed", due = at9(25)).copy(completed_at = "2026-12-21T20:00:00")
+        assertEquals("Done · 22 Dec", label(done)) // the day it was done, in the user's time
+        assertEquals("Done", label(task("a", status = "completed")))
         assertEquals("Every day at 6:30 AM", label(task("a", kind = "habit", remind = "06:30")))
         assertEquals("Every day", label(task("a", kind = "habit")))
     }

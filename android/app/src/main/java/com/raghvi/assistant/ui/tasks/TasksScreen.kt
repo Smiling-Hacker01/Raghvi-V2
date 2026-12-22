@@ -5,10 +5,7 @@ import com.raghvi.assistant.ui.theme.Spacing
 import com.raghvi.assistant.ui.theme.RaghviTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -34,11 +30,16 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,10 +57,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +74,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.app.DatePickerDialog
@@ -90,6 +95,9 @@ fun TasksScreen(
     viewModel: TasksViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+
+    // Load whenever the screen comes into view, so changes made in chat show up.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.loadTasks() }
 
     // Create Task state
     var isCreateExpanded by remember { mutableStateOf(false) }
@@ -132,15 +140,23 @@ fun TasksScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.TaskAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(Sizes.iconLg)
+                    Column {
+                        Text("Tasks", style = MaterialTheme.typography.titleLarge)
+                        val left = uiState.counts[TaskSection.TODAY] ?: 0
+                        val habitsLeft = uiState.tasks.count { it.kind == "habit" && TaskSections.isOpen(it) && !it.done_today }
+                        Text(
+                            when {
+                                uiState.tasks.isEmpty() && uiState.isLoading -> "Loading…"
+                                uiState.tasks.isEmpty() -> "Plan your day with Raghvi"
+                                left == 0 && habitsLeft == 0 -> "All done for today"
+                                else -> listOfNotNull(
+                                    if (left > 0) "$left left today" else null,
+                                    if (habitsLeft > 0) "$habitsLeft habit${if (habitsLeft == 1) "" else "s"} to tick" else null
+                                ).joinToString(" · ")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(Spacing.sm))
-                        Text("Tasks & Reminders", fontWeight = FontWeight.Bold)
                     }
                 },
                 navigationIcon = {
@@ -152,13 +168,19 @@ fun TasksScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = { viewModel.loadTasks() }) {
-                        Text("Refresh")
+                    if (uiState.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = Spacing.lg)
+                                .size(Sizes.iconMd),
+                            strokeWidth = Spacing.xxs
+                        )
+                    } else {
+                        IconButton(onClick = { viewModel.loadTasks() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                }
             )
         },
         bottomBar = {
@@ -227,15 +249,15 @@ fun TasksScreen(
                             )
                             Spacer(modifier = Modifier.width(Spacing.sm))
                             Text(
-                                "Add New Task",
+                                "Add a task, habit or goal",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Text(
-                            if (isCreateExpanded) "Collapse ▲" else "Expand ▼",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                        Icon(
+                            imageVector = if (isCreateExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (isCreateExpanded) "Close form" else "Open form",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
 
@@ -244,8 +266,16 @@ fun TasksScreen(
                             OutlinedTextField(
                                 value = newTitle,
                                 onValueChange = { newTitle = it },
-                                label = { Text("Task Title *") },
-                                placeholder = { Text("e.g., Follow up with Alex about demo") },
+                                label = { Text("Title") },
+                                placeholder = {
+                                    Text(
+                                        when (newKind) {
+                                            "habit" -> "e.g. Gym, 20 min reading"
+                                            "goal" -> "e.g. Finish the Python course"
+                                            else -> "e.g. Call the bank"
+                                        }
+                                    )
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true
                             )
@@ -253,8 +283,7 @@ fun TasksScreen(
                             OutlinedTextField(
                                 value = newDescription,
                                 onValueChange = { newDescription = it },
-                                label = { Text("Notes / Description (Optional)") },
-                                placeholder = { Text("Add context, links, or sub-points") },
+                                label = { Text("Notes (optional)") },
                                 modifier = Modifier.fillMaxWidth(),
                                 maxLines = 3
                             )
@@ -345,20 +374,19 @@ fun TasksScreen(
                                 Spacer(modifier = Modifier.width(Spacing.sm))
                                 Button(
                                     onClick = {
-                                        viewModel.setSection(TaskSections.sectionFor(newKind, newDay, today))
                                         viewModel.createTask(
                                             title = newTitle,
                                             description = newDescription,
                                             priority = newPriority,
                                             kind = newKind,
                                             day = newDay,
-                                            remindTime = newTime
+                                            remindTime = newTime,
+                                            onSaved = { resetForm() }
                                         )
-                                        resetForm()
                                     },
-                                    enabled = newTitle.isNotBlank()
+                                    enabled = newTitle.isNotBlank() && !uiState.isSaving
                                 ) {
-                                    Text("Save Task")
+                                    Text("Save")
                                 }
                             }
                         }
@@ -367,27 +395,36 @@ fun TasksScreen(
             }
 
             // Sections: today's tasks, daily habits, goals (and later days), history
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-            ) {
+            TabRow(selectedTabIndex = uiState.section.ordinal) {
                 TaskSection.entries.forEach { section ->
-                    FilterChip(
-                        selected = uiState.section == section,
+                    val count = uiState.counts[section] ?: 0
+                    val selected = uiState.section == section
+                    Tab(
+                        selected = selected,
                         onClick = { viewModel.setSection(section) },
-                        label = {
-                            Text(
-                                "${section.label} ${uiState.counts[section] ?: 0}",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
-                            )
+                        text = {
+                            BadgedBox(
+                                badge = {
+                                    // History only grows; a count there is noise.
+                                    if (count > 0 && section != TaskSection.HISTORY) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ) { Text(if (count > 99) "99+" else "$count") }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    section.label,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
                         }
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(Spacing.sm))
 
             // Task List
             val visible = uiState.visible(today, zone)
@@ -408,14 +445,14 @@ fun TasksScreen(
                             title = if (isError) "Can't load your tasks" else when (uiState.section) {
                                 TaskSection.TODAY -> "Nothing left for today"
                                 TaskSection.HABITS -> "No daily habits yet"
-                                TaskSection.GOALS -> "No goals or upcoming tasks"
+                                TaskSection.GOALS -> "No goals or plans for later"
                                 TaskSection.HISTORY -> "Nothing finished yet"
                             },
                             subtitle = if (isError)
                                 "Check your connection and pull down to try again."
                             else when (uiState.section) {
                                 TaskSection.HABITS -> "Tell Raghvi \"roz subah gym track karna\", or add one above."
-                                TaskSection.GOALS -> "Tell Raghvi a goal and its deadline, or add one above."
+                                TaskSection.GOALS -> "Goals with a deadline and tasks for later days show here."
                                 TaskSection.HISTORY -> "Done and missed tasks show up here."
                                 TaskSection.TODAY -> "Add one above, or just tell Raghvi."
                             },
@@ -650,6 +687,8 @@ fun TaskCard(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                     fontWeight = if (isCompleted) FontWeight.Normal else FontWeight.SemiBold,
                     textDecoration = if (isCompleted) TextDecoration.LineThrough else null,
                     color = if (isCompleted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -662,6 +701,7 @@ fun TaskCard(
                         text = task.description,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
