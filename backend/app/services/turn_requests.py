@@ -36,7 +36,7 @@ FINDING_LINK = "Finding the meeting link"
 
 @dataclass
 class TurnRequest:
-    """``kind``: none, device, calendar, whatsapp, meeting_link, comm, memory or
+    """``kind``: none, device, calendar, whatsapp, meeting_link, comm, memory, task or
     unsupported."""
 
     kind: str = "none"
@@ -159,6 +159,7 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     from app.services.communication_service import CommunicationService
     from app.services.device_commands import parse_device_command
     from app.services.memory.commands import parse_memory_command
+    from app.services.task_commands import parse_task_command
     from app.services.whatsapp_commands import WhatsAppCommand, parse_whatsapp_command
 
     memory = parse_memory_command(message)
@@ -177,6 +178,10 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     device = parse_device_command(text)
     if device:
         return TurnRequest("device", device, None, "parsers", memory)
+    # Before WhatsApp: "Sahil ko message karne ka reminder laga do" is a task, not a send.
+    task = parse_task_command(text)
+    if task:
+        return TurnRequest("task", task, None, "parsers", memory)
     calendar = parse_calendar_command(text)
     if calendar:
         return TurnRequest("calendar", calendar, CHECKING_CALENDAR, "parsers", memory)
@@ -289,6 +294,10 @@ def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
         return TurnRequest("unsupported", _clean(u.unsupported_what) or "that")
     if action in ("remember", "forget"):
         return TurnRequest("memory", MemoryCommand(action=action, content=_clean(u.memory) or ""))
+    if action in ("add_task", "complete_task", "view_tasks"):
+        from app.services.task_commands import from_form
+
+        return TurnRequest("task", from_form(u))
     return TurnRequest()
 
 
@@ -559,6 +568,15 @@ async def _carry_out_command(
     if request.kind == "unsupported":
         return unsupported_context(request.payload), None
 
+    if request.kind == "task":
+        from app.services.task_commands import carry_out_task
+
+        try:
+            return await carry_out_task(request.payload, user_id, session, timezone), None
+        except Exception:
+            logger.exception("Task request failed")
+            return TASK_FAILED, None
+
     if request.kind == "calendar":
         from app.services.calendar_commands import (
             CALENDAR_LOOKUP_FAILED,
@@ -599,6 +617,11 @@ def unsupported_context(what: str) -> str:
         "card). Never say it is done or that you are doing it."
     )
 
+
+TASK_FAILED = (
+    "[TASK: FAILED] Saving to their task list failed just now; nothing was added or "
+    "changed. Say so honestly and ask them to try again in a moment."
+)
 
 WHATSAPP_LOOKUP_FAILED = (
     "[WHATSAPP: LOOKUP FAILED] Tell the user you couldn't check WhatsApp "

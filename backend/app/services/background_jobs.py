@@ -29,11 +29,7 @@ async def _handle_extract_memories(payload: dict[str, Any], session: AsyncSessio
 async def _handle_extract_tasks(payload: dict[str, Any], session: AsyncSession) -> None:
     from app.services.task_extractor import TaskExtractor
 
-    extracted = await TaskExtractor.extract_tasks(user_message=payload["message"], session=session)
-    if extracted:
-        await TaskExtractor.create_tasks_from_extraction(
-            user_id=payload["user_id"], extracted_tasks=extracted, session=session
-        )
+    await TaskExtractor.process_message(payload["user_id"], payload["message"], session)
 
 
 HANDLERS: dict[str, Handler] = {

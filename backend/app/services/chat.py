@@ -315,20 +315,8 @@ class ChatService:
                     logger.warning(f"Memory extraction failed for user {user_id}: {e}")
 
             try:
-                extracted = (
-                    []
-                    if handled_now
-                    else await TaskExtractor.extract_tasks(
-                        user_message=user_message_content,
-                        session=session,
-                    )
-                )
-                if extracted:
-                    await TaskExtractor.create_tasks_from_extraction(
-                        user_id=str(user_id),
-                        extracted_tasks=extracted,
-                        session=session,
-                    )
+                if not handled_now:
+                    await TaskExtractor.process_message(str(user_id), user_message_content, session)
             except Exception as e:
                 logger.warning(f"Task extraction failed for user {user_id}: {e}")
 
