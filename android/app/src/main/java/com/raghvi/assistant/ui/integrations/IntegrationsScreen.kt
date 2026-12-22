@@ -12,10 +12,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Mail
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,7 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.ConnectedAccount
@@ -163,72 +172,58 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
                     )
                 } else {
                     state.accounts.forEach { account ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = Spacing.md, top = Spacing.sm, bottom = Spacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        account.identifier.ifBlank { account.account_label },
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                    Text(
-                                        "${account.account_label} · ${accountStatusLabel(account)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (account.is_active && account.needs_reauth)
-                                            MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { pendingDisconnect = account },
-                                    enabled = !isBusy
-                                ) {
-                                    Text("Disconnect", color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
+                        AccountRow(
+                            account = account,
+                            enabled = !isBusy,
+                            onDisconnect = { pendingDisconnect = account }
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(Spacing.xl))
+            Text("Services", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(Spacing.sm))
 
+            val googleTitle = "Google Workspace"
             when (val google = googleRowState(accountsState)) {
                 GoogleRowState.Checking, GoogleRowState.CouldNotCheck -> IntegrationRow(
-                    title = "Google Workspace (Gmail & Meet)",
-                    subtitle = if (google == GoogleRowState.Checking) "Checking your Google connection…"
-                    else "We couldn't check your Google connection.",
+                    icon = Icons.Default.Mail,
+                    title = googleTitle,
+                    status = if (google == GoogleRowState.Checking) "Checking…" else "Couldn't check",
+                    subtitle = "Gmail, Calendar and Meet.",
                     actionLabel = "Connect",
                     // Unknown state: never offer "Connect" as if nothing were connected.
                     enabled = false,
                     onAction = {}
                 )
                 GoogleRowState.NotConnected -> IntegrationRow(
-                    title = "Google Workspace (Gmail & Meet)",
-                    subtitle = "Link your Google account for email sync and meeting scheduling.",
+                    icon = Icons.Default.Mail,
+                    title = googleTitle,
+                    status = "Not connected",
+                    subtitle = "Link your Google account for email, calendar and meeting scheduling.",
                     actionLabel = "Connect",
                     enabled = !isBusy,
                     onAction = ::startGoogleSignIn
                 )
                 is GoogleRowState.NeedsReconnect -> IntegrationRow(
-                    title = "Google Workspace (Gmail & Meet)",
-                    subtitle = "Raghvi can't reach ${google.emails.joinToString(", ")} any more. " +
-                        "Reconnect to keep your email and calendar working.",
+                    icon = Icons.Default.Mail,
+                    title = googleTitle,
+                    status = "Reconnect needed",
+                    warning = true,
+                    subtitle = "Raghvi lost access to " +
+                        (if (google.emails.size == 1) "this account" else "${google.emails.size} accounts") +
+                        ". Reconnect to keep email and calendar working.",
                     actionLabel = "Reconnect",
                     enabled = !isBusy,
                     onAction = ::startGoogleSignIn
                 )
                 is GoogleRowState.Connected -> IntegrationRow(
-                    title = "Google Workspace (Gmail & Meet)",
-                    subtitle = "Connected as ${google.emails.joinToString(", ")}. " +
-                        "Reconnect if Raghvi loses access, or to add another account.",
+                    icon = Icons.Default.Mail,
+                    title = googleTitle,
+                    status = "Connected",
+                    subtitle = "Gmail, Calendar and Meet. Reconnect if Raghvi loses access, " +
+                        "or to add another account.",
                     actionLabel = "Reconnect",
                     enabled = !isBusy,
                     primary = false,
@@ -237,17 +232,20 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
             }
 
             IntegrationRow(
+                icon = Icons.Default.AlternateEmail,
                 title = "Outlook",
-                subtitle = "Microsoft email sync is coming soon.",
-                actionLabel = "Coming soon",
+                status = "Coming soon",
+                subtitle = "Microsoft email sync is on the way.",
+                actionLabel = "Connect",
                 enabled = false,
                 onAction = {}
             )
 
             IntegrationRow(
-                title = "WhatsApp message sync",
-                subtitle = "Allow Raghvi to read incoming WhatsApp notifications for reply suggestions.",
-                actionLabel = "Permissions",
+                icon = Icons.AutoMirrored.Filled.Chat,
+                title = "WhatsApp messages",
+                subtitle = "Let Raghvi read incoming WhatsApp notifications to suggest replies.",
+                actionLabel = "Open settings",
                 enabled = !isBusy,
                 primary = false,
                 onAction = {
@@ -263,7 +261,8 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
             )
 
             IntegrationRow(
-                title = "Sync email inbox",
+                icon = Icons.Default.Sync,
+                title = "Email inbox",
                 subtitle = "Fetch the latest messages from your connected accounts.",
                 actionLabel = "Sync now",
                 enabled = !isBusy,
@@ -291,32 +290,120 @@ fun IntegrationsScreen(onNavigateBack: () -> Unit = {}) {
     }
 }
 
+/** One connected account: its address on a single line, its state, and Disconnect. */
+@Composable
+private fun AccountRow(account: ConnectedAccount, enabled: Boolean, onDisconnect: () -> Unit) {
+    val needsReconnect = account.is_active && account.needs_reauth
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(start = Spacing.lg, top = Spacing.sm, bottom = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.AccountCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Sizes.avatar)
+            )
+            Spacer(Modifier.width(Spacing.md))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    account.identifier.ifBlank { account.account_label },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${account.account_label} · ${accountStatusLabel(account)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (needsReconnect) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onDisconnect, enabled = enabled) {
+                Icon(
+                    Icons.Default.LinkOff,
+                    contentDescription = "Disconnect ${account.identifier.ifBlank { account.account_label }}",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+/**
+ * One service: icon, name and state on top, what it does below at full width, and its
+ * button at the bottom right, so long text never squeezes the button or wraps it.
+ */
 @Composable
 private fun IntegrationRow(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     actionLabel: String,
     enabled: Boolean,
+    status: String? = null,
+    warning: Boolean = false,
     primary: Boolean = true,
     onAction: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = Spacing.md)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+        Column(modifier = Modifier.padding(Spacing.card)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(Sizes.iconLg)
+                )
+                Spacer(Modifier.width(Spacing.md))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                status?.let {
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (warning) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-        if (primary) {
-            Button(onClick = onAction, enabled = enabled) { Text(actionLabel) }
-        } else {
-            OutlinedButton(onClick = onAction, enabled = enabled) { Text(actionLabel) }
+            Spacer(Modifier.height(Spacing.md))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (primary) {
+                    Button(onClick = onAction, enabled = enabled) { Text(actionLabel, maxLines = 1) }
+                } else {
+                    OutlinedButton(onClick = onAction, enabled = enabled) {
+                        Text(actionLabel, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

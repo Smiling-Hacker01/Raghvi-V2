@@ -68,16 +68,22 @@ def morning_time(prefs: dict[str, Any]) -> time:
 
 def is_due(prefs: dict[str, Any], now_local: datetime) -> bool:
     """Time to push today's briefing: on, past their morning time (within the catch-up
-    window), outside their quiet hours, and not already sent today."""
+    window), and not already sent today.
+
+    Quiet hours hold back a late catch-up, but not a time the user picked inside them:
+    choosing 6:30 AM is asking for it at 6:30.
+    """
     if not opted_in(prefs):
         return False
     if prefs.get("briefing_last_sent") == now_local.date().isoformat():
         return False
+    chosen = morning_time(prefs)
+    quiet_start, quiet_end = prefs.get("quiet_hours_start", 22), prefs.get("quiet_hours_end", 7)
     if BriefingService.is_in_quiet_hours(
-        now_local.hour, prefs.get("quiet_hours_start", 22), prefs.get("quiet_hours_end", 7)
-    ):
+        now_local.hour, quiet_start, quiet_end
+    ) and not BriefingService.is_in_quiet_hours(chosen.hour, quiet_start, quiet_end):
         return False
-    at = datetime.combine(now_local.date(), morning_time(prefs), tzinfo=now_local.tzinfo)
+    at = datetime.combine(now_local.date(), chosen, tzinfo=now_local.tzinfo)
     return at <= now_local < at + CATCH_UP
 
 

@@ -22,9 +22,10 @@ class TaskExtractor:
     - Graceful failures (returns empty list if no tasks found)
     """
 
-    EXTRACTION_PROMPT = """You are an expert at identifying goals and tasks from conversations.
+    EXTRACTION_PROMPT = """You keep the to-do list of Raghvi, a personal assistant.
 
-Analyze the user's message and extract any tasks, goals, or action items they want to accomplish.
+Read the user's message to Raghvi. Save a task ONLY when it is something the USER
+must do themselves LATER (a chore, deadline, goal or plan). Most messages are not tasks.
 
 For each task found, return a JSON object with:
 {{
@@ -38,8 +39,25 @@ For each task found, return a JSON object with:
   ]
 }}
 
+NOT tasks (return an empty list):
+- Requests for Raghvi to do something now, in any language: check or read WhatsApp,
+  email, calendar or news; send, reply to or draft a message or a meeting link; call
+  someone; set an alarm or timer; search, explain, translate, summarise or "padh kar
+  batao". Raghvi does these at once, so they never belong on the user's list.
+- Questions, greetings, chit-chat, feelings, opinions and facts about the user.
+- Something the user already did ("maine bill bhar diya").
+
+Examples:
+- "Check WhatsApp messages" -> no task
+- "Check email for interview replies" -> no task
+- "Padh kar batao kya hai" -> no task
+- "Send HI message to Aadarsh on WhatsApp" -> no task
+- "साहिल को व्हाट्सएप पर मैसेज भेजो" -> no task
+- "Kal electricity bill bharna hai" -> task "Electricity bill bharna", due tomorrow
+- "I need to submit the assignment by Friday" -> task "Submit the assignment"
+
 Guidelines:
-- Extract only explicit goals/tasks, not casual mentions
+- Write the title in the user's own language and words, short
 - Priority: high for "urgent/ASAP/immediately", urgent for "today/tomorrow",
   medium for "soon", low for "eventually/when I have time"
 - Due dates: Parse natural language ("end of Q1" → March 31, "next month" → +30 days)
@@ -49,6 +67,11 @@ Guidelines:
 User message: "{user_message}"
 
 Return ONLY valid JSON, no other text."""
+
+    @staticmethod
+    def is_question(message: str) -> bool:
+        """A question asks Raghvi something; it is never a to-do for the user."""
+        return message.strip().rstrip(".!। ").endswith("?")
 
     @staticmethod
     async def extract_tasks(
@@ -65,6 +88,8 @@ Return ONLY valid JSON, no other text."""
             List of extracted task dicts
         """
         if not user_message or len(user_message) < 10:
+            return []
+        if TaskExtractor.is_question(user_message):
             return []
 
         try:
@@ -121,8 +146,14 @@ Return ONLY valid JSON, no other text."""
         from app.services.task_service import TaskService
 
         created_tasks = []
+        pending = await TaskExtractor._pending_titles(user_id, session)
 
         for task_data in extracted_tasks:
+            title_key = TaskExtractor._title_key(task_data.get("title") or "")
+            if not title_key or title_key in pending:
+                # Saying the same thing again must not add the same task twice.
+                continue
+            pending.add(title_key)
             try:
                 # Parse due date
                 due_date = None
@@ -158,6 +189,25 @@ Return ONLY valid JSON, no other text."""
             await session.commit()
 
         return created_tasks
+
+    @staticmethod
+    def _title_key(title: str) -> str:
+        return " ".join(title.casefold().split())
+
+    @staticmethod
+    async def _pending_titles(user_id: str, session: AsyncSession) -> set[str]:
+        from sqlalchemy import select
+
+        from app.models.task import TaskStatus
+
+        rows = await session.execute(
+            select(Task.title).where(
+                Task.user_id == str(user_id),
+                Task.status == TaskStatus.PENDING,
+                Task.deleted_at.is_(None),
+            )
+        )
+        return {TaskExtractor._title_key(t) for t in rows.scalars()}
 
 
 def get_task_extractor() -> TaskExtractor:

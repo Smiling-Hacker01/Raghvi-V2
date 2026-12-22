@@ -160,6 +160,7 @@ class ChatService:
         turn = await understand_turn(user_message_content, str(user_id), session, timezone)
         turn_outcome = await carry_out(turn, user_message_content, str(user_id), session, timezone)
         memory_result = turn_outcome.memory
+        handled_now = turn_outcome.handled
         comm_context_str = turn_outcome.context
         action_proposal = turn_outcome.action
 
@@ -297,7 +298,8 @@ class ChatService:
             # saved again in different words, or re-saved right after being forgotten).
             if memory_result is None:
                 await JobQueue.enqueue(session, "extract_memories", payload)
-            await JobQueue.enqueue(session, "extract_tasks", payload)
+            if not handled_now:
+                await JobQueue.enqueue(session, "extract_tasks", payload)
             await session.commit()
         else:
             # In tests: synchronous extraction
@@ -313,9 +315,13 @@ class ChatService:
                     logger.warning(f"Memory extraction failed for user {user_id}: {e}")
 
             try:
-                extracted = await TaskExtractor.extract_tasks(
-                    user_message=user_message_content,
-                    session=session,
+                extracted = (
+                    []
+                    if handled_now
+                    else await TaskExtractor.extract_tasks(
+                        user_message=user_message_content,
+                        session=session,
+                    )
                 )
                 if extracted:
                     await TaskExtractor.create_tasks_from_extraction(

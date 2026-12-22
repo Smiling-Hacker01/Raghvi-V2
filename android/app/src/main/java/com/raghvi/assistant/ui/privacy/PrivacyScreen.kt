@@ -75,7 +75,8 @@ fun PrivacyScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var isBriefingOptedIn by remember { mutableStateOf(false) }
+    // Loaded from the server first, so a change never resets the other fields to defaults.
+    var briefingPrefs by remember { mutableStateOf<BriefingPreferences?>(null) }
     var voiceSettings by remember { mutableStateOf(VoiceSettings()) }
     var isLoading by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -162,9 +163,10 @@ fun PrivacyScreen(
         } catch (_: Exception) {}
 
         try {
-            val prefs = ApiClient.authApi.getBriefingPreferences()
-            isBriefingOptedIn = prefs.opt_in
-        } catch (_: Exception) {}
+            briefingPrefs = ApiClient.authApi.getBriefingPreferences()
+        } catch (e: Exception) {
+            statusMessage = friendlyError(e, "We couldn't load your briefing settings.")
+        }
 
         try {
             val vs = ApiClient.authApi.getVoiceSettings()
@@ -340,42 +342,27 @@ fun PrivacyScreen(
                 }
             }
 
-            // Proactive Briefing Opt-In
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(Spacing.lg)) {
-                    Text("Proactive Daily Briefing", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(Spacing.xs))
-                    Text(
-                        "Receive daily morning summaries of pending tasks and reminders. Quiet hours (10 PM to 7 AM) are strictly respected.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(Spacing.md))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Enable Morning Briefings")
-                        Switch(
-                            checked = isBriefingOptedIn,
-                            onCheckedChange = { checked ->
-                                isBriefingOptedIn = checked
-                                scope.launch {
-                                    try {
-                                        ApiClient.authApi.updateBriefingPreferences(
-                                            BriefingPreferences(opt_in = checked)
-                                        )
-                                        statusMessage = if (checked) "Briefings enabled" else "Briefings disabled"
-                                    } catch (e: Exception) {
-                                        statusMessage = friendlyError(e, "We couldn't save your preferences.")
-                                    }
-                                }
+            // Daily briefing: on/off and the time it arrives
+            BriefingCard(
+                prefs = briefingPrefs,
+                onChange = { updated ->
+                    val previous = briefingPrefs
+                    briefingPrefs = updated
+                    scope.launch {
+                        try {
+                            briefingPrefs = ApiClient.authApi.updateBriefingPreferences(updated)
+                            statusMessage = when {
+                                !updated.opt_in -> "Daily briefing turned off"
+                                previous?.opt_in == false -> "Daily briefing turned on"
+                                else -> "Briefing will come at ${BriefingTime.label(updated.morning_time)}"
                             }
-                        )
+                        } catch (e: Exception) {
+                            briefingPrefs = previous
+                            statusMessage = friendlyError(e, "We couldn't save your briefing settings.")
+                        }
                     }
                 }
-            }
+            )
 
             // Voice & Speech Synthesis Preferences
             Card(modifier = Modifier.fillMaxWidth()) {
