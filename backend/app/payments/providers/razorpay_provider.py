@@ -46,6 +46,18 @@ _STATUS_MAP = {
     "expired": "canceled",
 }
 
+# Razorpay subscription status -> where the user's first payment stands.
+_CHECKOUT_STATE = {
+    "active": "active",
+    "authenticated": "processing",
+    "pending": "processing",
+    "created": "not_paid",
+    "cancelled": "cancelled",
+    "completed": "cancelled",
+    "expired": "cancelled",
+    "halted": "cancelled",
+}
+
 # Billing cycles -> how many cycles a subscription runs before Razorpay completes it.
 _TOTAL_COUNT = {"month": 120, "year": 10, "week": 520, "day": 3650}
 
@@ -140,6 +152,10 @@ class RazorpayProvider(PaymentProvider):
         data = await self._request("GET", f"/subscriptions/{subscription_id}")
         return self._to_subscription_data(data)
 
+    async def confirm_checkout(self, session_id: str) -> SubscriptionData | None:
+        # The checkout's session id is the Razorpay subscription id.
+        return await self.get_subscription(session_id)
+
     async def cancel_subscription(self, subscription_id: str) -> bool:
         await self._request(
             "POST", f"/subscriptions/{subscription_id}/cancel", json={"cancel_at_cycle_end": 0}
@@ -209,6 +225,7 @@ class RazorpayProvider(PaymentProvider):
             # double-counted (the subscription-create flow already granted access).
             is_initial = int(sub.get("paid_count", 0)) <= 1
             return "payment.succeeded", {
+                **base,
                 "provider_subscription_id": sub.get("id"),
                 "provider_payment_id": payment.get("id"),
                 "billing_reason": "subscription_create" if is_initial else "subscription_cycle",
@@ -229,4 +246,6 @@ class RazorpayProvider(PaymentProvider):
             status=_STATUS_MAP.get(data.get("status", ""), data.get("status", "")),
             current_period_end=data.get("current_end"),
             plan_id=notes.get("plan_id"),
+            user_id=notes.get("user_id"),
+            checkout_state=_CHECKOUT_STATE.get(data.get("status", "")),
         )

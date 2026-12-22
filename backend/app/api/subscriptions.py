@@ -215,6 +215,65 @@ async def upgrade_subscription(
         ) from e
 
 
+class ConfirmCheckoutRequest(BaseModel):
+    """The checkout the user just finished (``session_id`` from /upgrade)."""
+
+    session_id: str
+
+
+@router.post("/confirm")
+async def confirm_checkout(
+    request: ConfirmCheckoutRequest,
+    current_user: CurrentUser,
+    session: DbSession,
+) -> dict[str, str]:
+    """Check with the payment provider whether the user's checkout is paid, and start
+    their plan if it is, without waiting for the webhook (which still does the same).
+
+    ``active``: Premium is on. ``processing``: paid, being confirmed (or this provider is
+    confirmed by webhook only); the app asks again. ``not_paid``: the checkout wasn't
+    completed. ``cancelled``: it was cancelled or failed. 503 when the provider can't be
+    reached.
+    """
+    existing = await SubscriptionService.get_user_subscription(current_user.id, session)
+    if existing and existing.is_active and existing.provider_subscription_id == request.session_id:
+        return {"status": "active", "plan_id": existing.plan_id}
+
+    provider = get_payment_provider()
+    try:
+        found = await provider.confirm_checkout(request.session_id)
+    except PaymentProviderError as e:
+        logger.warning(f"Couldn't confirm checkout with {e.provider} (code={e.code}): {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="We couldn't confirm the payment right now. Please try again in a moment.",
+        ) from e
+    if found is None:
+        return {"status": "processing"}
+    # Only the user the checkout was made for can claim it.
+    if found.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checkout not found")
+    if found.status != "active" or not found.plan_id:
+        state = found.checkout_state or "processing"
+        return {"status": "processing" if state == "active" else state}
+
+    await SubscriptionService.create_subscription(
+        user_id=current_user.id,
+        plan_id=found.plan_id,
+        provider_name=provider.provider_name,
+        provider_subscription_id=found.provider_subscription_id,
+        provider_customer_id=found.provider_customer_id or None,
+        provider_period_end=(
+            datetime.fromtimestamp(found.current_period_end, UTC).replace(tzinfo=None)
+            if found.current_period_end
+            else None
+        ),
+        session=session,
+    )
+    logger.info(f"Checkout confirmed for user {current_user.id}: {found.plan_id}")
+    return {"status": "active", "plan_id": found.plan_id}
+
+
 class PlayVerifyRequest(BaseModel):
     """Body for verifying an in-app Google Play purchase."""
 

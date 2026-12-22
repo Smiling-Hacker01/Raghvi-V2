@@ -1,12 +1,15 @@
 package com.raghvi.assistant.ui.subscription
 
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.CheckoutSessionRequest
+import com.raghvi.assistant.network.ConfirmCheckoutRequest
 import com.raghvi.assistant.network.SubscriptionPlan
 import com.raghvi.assistant.network.friendlyError
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,11 +39,27 @@ data class SubscriptionUiState(
     val inTrial: Boolean = false,
     val trialDaysRemaining: Int = 0,
     val submittingPlanId: String? = null,
+    /** Where the payment the user just made stands; null when there is none to show. */
+    val checkoutState: CheckoutState? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
 
-class SubscriptionViewModel : ViewModel() {
+class SubscriptionViewModel(private val saved: SavedStateHandle) : ViewModel() {
+
+    // The checkout the user is paying for (and its plan, to try again), kept across the
+    // app being closed while the payment page is open. Cleared once it is settled.
+    private var pendingCheckout: String?
+        get() = saved[PENDING_CHECKOUT]
+        set(value) { saved[PENDING_CHECKOUT] = value }
+    private var pendingPlan: String?
+        get() = saved[PENDING_PLAN]
+        set(value) { saved[PENDING_PLAN] = value }
+    private var pendingSince: Long
+        get() = saved[PENDING_SINCE] ?: 0L
+        set(value) { saved[PENDING_SINCE] = value }
+
+    private var following: Job? = null
 
     private val _uiState = MutableStateFlow(SubscriptionUiState())
     val uiState: StateFlow<SubscriptionUiState> = _uiState.asStateFlow()
@@ -60,8 +79,15 @@ class SubscriptionViewModel : ViewModel() {
                 val planList = ApiClient.authApi.getSubscriptionPlans()
                 // Stats carries trial / premium state; it never fails for a valid user.
                 val stats = runCatching { ApiClient.authApi.getSubscriptionStats() }.getOrNull()
+                val paid = (stats?.has_premium_access ?: false) && !(stats?.in_trial ?: false)
+                if (paid && pendingCheckout != null) {
+                    // The webhook got there first: the payment card shows the good news.
+                    following?.cancel()
+                    forgetCheckout()
+                }
                 _uiState.update {
                     it.copy(
+                        checkoutState = if (paid && it.checkoutState != null) CheckoutState.ACTIVE else it.checkoutState,
                         isLoading = false,
                         // Only paid plans belong on the paywall; the free tier is implicit.
                         plans = planList.plans.filter { p -> p.id != "free" && isPaid(p) },
@@ -100,6 +126,10 @@ class SubscriptionViewModel : ViewModel() {
                         cancel_url = BillingLinks.CANCEL_URL
                     )
                 )
+                pendingCheckout = session.session_id
+                pendingPlan = plan.id
+                pendingSince = System.currentTimeMillis()
+                _uiState.update { it.copy(checkoutState = null, statusMessage = null) }
                 _checkoutUrl.value = session.checkout_url
                 _uiState.update { it.copy(submittingPlanId = null) }
             } catch (e: Exception) {
@@ -120,28 +150,81 @@ class SubscriptionViewModel : ViewModel() {
     }
 
     /**
-     * Re-check the subscription after the user returns from the payment flow. If it
-     * is now active we surface a success message; otherwise we stay quiet (they may
-     * have cancelled).
+     * The user is back on this screen. After a checkout, follow it with the backend
+     * (which asks the payment provider) and show what really happened: Premium on, still
+     * confirming, not paid or cancelled. Otherwise just refresh.
      */
     fun onReturnFromCheckout() {
-        viewModelScope.launch {
-            val stats = runCatching { ApiClient.authApi.getSubscriptionStats() }.getOrNull() ?: return@launch
-            if (stats.has_premium_access && !stats.in_trial) {
-                _uiState.update {
-                    it.copy(
-                        isPremium = true,
-                        isPaidSubscriber = true,
-                        statusMessage = "You're all set — welcome to Raghvi Premium!"
-                    )
+        val sessionId = pendingCheckout
+        if (sessionId == null || System.currentTimeMillis() - pendingSince > PENDING_FOR_MS) {
+            forgetCheckout()
+            return refresh()
+        }
+        if (following?.isActive == true) return
+        following = viewModelScope.launch {
+            val final = CheckoutConfirmation.follow(
+                check = { ApiClient.authApi.confirmCheckout(ConfirmCheckoutRequest(sessionId)).status },
+                onState = { state -> _uiState.update { it.copy(checkoutState = state) } }
+            )
+            // A settled payment is not followed again; one still pending is, next time.
+            if (final != CheckoutState.TAKING_LONG && final != CheckoutState.UNREACHABLE &&
+                final != CheckoutState.NOT_PAID
+            ) {
+                forgetCheckout()
+            }
+            _uiState.update {
+                if (final == CheckoutState.ACTIVE) {
+                    it.copy(checkoutState = final, isPremium = true, isPaidSubscriber = true)
+                } else {
+                    it.copy(checkoutState = final)
                 }
             }
             refresh()
         }
     }
 
+    /** "Check again": the user says they paid, or the last check couldn't get through. */
+    fun checkAgain() {
+        following?.cancel()
+        onReturnFromCheckout()
+    }
+
+    /** "Try again": a new checkout for the same plan. */
+    fun tryAgain() {
+        val plan = _uiState.value.plans.firstOrNull { it.id == pendingPlan }
+            ?: _uiState.value.plans.firstOrNull()
+        following?.cancel()
+        forgetCheckout()
+        _uiState.update { it.copy(checkoutState = null) }
+        plan?.let { startCheckout(it) }
+    }
+
+    /**
+     * Close the payment card. The checkout is not followed again; if it was paid after
+     * all, the provider's webhook still turns Premium on.
+     */
+    fun dismissCheckout() {
+        following?.cancel()
+        forgetCheckout()
+        _uiState.update { it.copy(checkoutState = null) }
+    }
+
+    private fun forgetCheckout() {
+        pendingCheckout = null
+        pendingPlan = null
+        pendingSince = 0L
+    }
+
     fun clearStatus() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    private companion object {
+        const val PENDING_CHECKOUT = "pending_checkout"
+        const val PENDING_PLAN = "pending_plan"
+        const val PENDING_SINCE = "pending_since"
+        // After this a checkout is old news: a payment made then has long been confirmed.
+        const val PENDING_FOR_MS = 30 * 60_000L
     }
 
     private fun isPaid(plan: SubscriptionPlan): Boolean =
