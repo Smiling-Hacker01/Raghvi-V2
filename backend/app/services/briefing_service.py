@@ -1,34 +1,226 @@
-"""Briefing service — synthesizes proactive daily briefings."""
+"""Raghvi's daily briefing: what the user has on today, told in the morning on their phone
+and the first time they open the chat that day.
+
+Only real data goes in: events from their Google Calendar and tasks they have with Raghvi.
+The text is built here from that data (not by a model), so nothing is invented. Times are
+the user's own (their phone's timezone), not the server's.
+"""
 
 import logging
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.task import Task, TaskStatus
 from app.models.user import User
 from app.schemas.briefing import BriefingPreferences, BriefingResponse
-from app.services.reminder_service import ReminderService
 from app.services.task_service import TaskService
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MORNING_TIME = "08:00"
+# A briefing missed at its time (e.g. the server was asleep) is still sent this late.
+CATCH_UP = timedelta(hours=4)
+# How many items of each kind the text names; the rest are counted.
+MAX_NAMED = 4
+
+# Where the calendar part of the briefing came from.
+CALENDAR_OK = "ok"
+CALENDAR_NOT_CONNECTED = "not_connected"
+CALENDAR_RECONNECT = "reconnect"
+CALENDAR_FAILED = "failed"
+
+
+@dataclass
+class DayPlan:
+    """What the user has on today, from their calendar and tasks."""
+
+    events: list[tuple[datetime, str]] = field(default_factory=list)  # (local start, title)
+    due_today: list[tuple[datetime | None, str]] = field(default_factory=list)
+    overdue: list[str] = field(default_factory=list)
+    calendar: str = CALENDAR_NOT_CONNECTED
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.events or self.due_today or self.overdue)
+
+
+# --- preferences --------------------------------------------------------------------------
+
+
+def opted_in(prefs: dict[str, Any]) -> bool:
+    """Briefings are on unless the user turned them off."""
+    return bool(prefs.get("briefing_opt_in", True))
+
+
+def morning_time(prefs: dict[str, Any]) -> time:
+    raw = str(prefs.get("morning_time") or DEFAULT_MORNING_TIME)
+    try:
+        hour, minute = (int(x) for x in raw.split(":", 1))
+        return time(hour % 24, minute % 60)
+    except ValueError:
+        return time(8, 0)
+
+
+def is_due(prefs: dict[str, Any], now_local: datetime) -> bool:
+    """Time to push today's briefing: on, past their morning time (within the catch-up
+    window), outside their quiet hours, and not already sent today."""
+    if not opted_in(prefs):
+        return False
+    if prefs.get("briefing_last_sent") == now_local.date().isoformat():
+        return False
+    if BriefingService.is_in_quiet_hours(
+        now_local.hour, prefs.get("quiet_hours_start", 22), prefs.get("quiet_hours_end", 7)
+    ):
+        return False
+    at = datetime.combine(now_local.date(), morning_time(prefs), tzinfo=now_local.tzinfo)
+    return at <= now_local < at + CATCH_UP
+
+
+# --- the words ----------------------------------------------------------------------------
+
+
+def _clock(dt: datetime) -> str:
+    """ "10 AM", "4:30 PM"."""
+    hour = dt.hour % 12 or 12
+    minutes = f":{dt.minute:02d}" if dt.minute else ""
+    return f"{hour}{minutes} {'AM' if dt.hour < 12 else 'PM'}"
+
+
+def _named(items: list[str]) -> str:
+    shown = ", ".join(items[:MAX_NAMED])
+    extra = len(items) - MAX_NAMED
+    return f"{shown} (+{extra} aur)" if extra > 0 else shown
+
+
+def greeting(name: str | None, now_local: datetime) -> str:
+    part = (
+        "Good morning"
+        if 4 <= now_local.hour < 12
+        else "Good afternoon"
+        if now_local.hour < 17
+        else "Good evening"
+    )
+    return f"{part}, {name}!" if name else f"{part}!"
+
+
+def compose(plan: DayPlan) -> str:
+    """The briefing in Raghvi's words (Hinglish), from the plan alone."""
+    lines: list[str] = []
+    if plan.events:
+        n = len(plan.events)
+        what = "1 cheez hai" if n == 1 else f"{n} cheezein hain"
+        lines.append(
+            f"Aaj calendar par {what}: "
+            + _named([f"{_clock(start)} {title}" for start, title in plan.events])
+            + "."
+        )
+    if plan.due_today:
+        tasks = [f"{title} ({_clock(due)})" if due else title for due, title in plan.due_today]
+        lines.append("Aaj ke kaam: " + _named(tasks) + ".")
+    if plan.overdue:
+        lines.append("Pichhle pending: " + _named(plan.overdue) + ".")
+    if plan.is_empty:
+        lines.append(
+            "Aaj koi meeting ya pending kaam nahi hai. Kuch plan karna ho to batao!"
+            if plan.calendar == CALENDAR_OK
+            else "Aaj mere paas tumhara koi pending kaam nahi hai."
+        )
+    if plan.calendar == CALENDAR_NOT_CONNECTED:
+        lines.append(
+            "Google account connect kar doge (Settings → Connected accounts) to meetings bhi "
+            "bata dungi."
+        )
+    elif plan.calendar == CALENDAR_RECONNECT:
+        lines.append(
+            "Calendar dekhne ke liye Google account dobara connect karna hoga "
+            "(Settings → Connected accounts)."
+        )
+    elif plan.calendar == CALENDAR_FAILED:
+        lines.append("Calendar abhi check nahi ho paaya, meetings isme nahi hain.")
+    return " ".join(lines)
+
+
+# --- the data -----------------------------------------------------------------------------
+
+
+def _zone(user: User) -> ZoneInfo:
+    from app.services.calendar_service import user_timezone
+
+    return ZoneInfo(user_timezone(user))
+
+
+def _naive_utc(dt: datetime) -> datetime:
+    return dt.astimezone(UTC).replace(tzinfo=None)
+
+
+async def _calendar_events(
+    user: User, session: AsyncSession, start: datetime, end: datetime
+) -> tuple[list[tuple[datetime, str]], str]:
+    from app.services.calendar_service import CalendarError, google_access, list_upcoming
+
+    account, token = await google_access(str(user.id), session)
+    if account is None:
+        return [], CALENDAR_NOT_CONNECTED
+    if account.needs_reauth or not token:
+        return [], CALENDAR_RECONNECT
+    try:
+        events = await list_upcoming(token, start, end, limit=20)
+    except CalendarError as e:
+        logger.warning(f"Briefing couldn't read the calendar for user {user.id}: {e}")
+        return [], CALENDAR_RECONNECT if e.needs_reauth else CALENDAR_FAILED
+    zone = start.tzinfo
+    return [(e.start.astimezone(zone), e.title or "Event") for e in events], CALENDAR_OK
+
+
+async def day_plan(user: User, session: AsyncSession, now_local: datetime) -> DayPlan:
+    """What is still ahead today, and what is overdue, in the user's own time."""
+    day_end = datetime.combine(now_local.date() + timedelta(days=1), time(0), now_local.tzinfo)
+    plan = DayPlan()
+    plan.events, plan.calendar = await _calendar_events(user, session, now_local, day_end)
+
+    open_tasks = (
+        await session.scalars(
+            select(Task)
+            .where(
+                and_(
+                    Task.user_id == str(user.id),
+                    Task.deleted_at.is_(None),
+                    Task.status != TaskStatus.COMPLETED,
+                    Task.due_date.is_not(None),
+                    Task.due_date < _naive_utc(day_end),
+                )
+            )
+            .order_by(Task.due_date)
+        )
+    ).all()
+    now_utc = _naive_utc(now_local)
+    for task in open_tasks:
+        if task.due_date < now_utc:
+            plan.overdue.append(task.title)
+        else:
+            due = task.due_date.replace(tzinfo=UTC).astimezone(now_local.tzinfo)
+            plan.due_today.append((due, task.title))
+    return plan
+
 
 class BriefingService:
-    """Generates proactive morning briefings respecting opt-in and quiet hours."""
+    """Builds and delivers the daily briefing."""
 
     @staticmethod
-    def is_in_quiet_hours(
-        current_hour: int,
-        quiet_start: int = 22,
-        quiet_end: int = 7,
-    ) -> bool:
-        """Determine if current_hour is in quiet hours interval."""
+    def is_in_quiet_hours(current_hour: int, quiet_start: int = 22, quiet_end: int = 7) -> bool:
+        """Whether ``current_hour`` falls in the quiet hours (which may span midnight)."""
         if quiet_start > quiet_end:
-            # Over midnight: e.g. 22 to 7 -> hour >= 22 or hour < 7
             return current_hour >= quiet_start or current_hour < quiet_end
-        else:
-            return quiet_start <= current_hour < quiet_end
+        return quiet_start <= current_hour < quiet_end
+
+    @staticmethod
+    def local_now(user: User, current_dt: datetime | None = None) -> datetime:
+        return (current_dt or datetime.now(UTC)).astimezone(_zone(user))
 
     @staticmethod
     async def get_daily_briefing(
@@ -36,94 +228,56 @@ class BriefingService:
         session: AsyncSession,
         current_dt: datetime | None = None,
     ) -> BriefingResponse:
-        """Compile today's proactive briefing for user."""
-        dt = current_dt or datetime.now(UTC)
+        """Today's briefing for ``user`` at ``current_dt`` (now by default)."""
+        now_local = BriefingService.local_now(user, current_dt)
         prefs = user.preferences or {}
-
-        opt_in = prefs.get("briefing_opt_in", False)
-        quiet_start = prefs.get("quiet_hours_start", 22)
-        quiet_end = prefs.get("quiet_hours_end", 7)
-
-        is_quiet = BriefingService.is_in_quiet_hours(
-            dt.hour, quiet_start=quiet_start, quiet_end=quiet_end
+        name = (user.name or user.username or "").split(" ")[0] or None
+        quiet = BriefingService.is_in_quiet_hours(
+            now_local.hour, prefs.get("quiet_hours_start", 22), prefs.get("quiet_hours_end", 7)
         )
-
-        user_name = user.name or user.username
-        date_str = dt.strftime("%Y-%m-%d")
-
-        if not opt_in:
+        hello = greeting(name, now_local)
+        if not opted_in(prefs):
             return BriefingResponse(
-                date=date_str,
-                greeting=f"Good day, {user_name}!",
-                summary="Daily proactive briefings are disabled. Enable them in settings anytime.",
+                date=now_local.date().isoformat(),
+                greeting=hello,
+                summary="Daily briefings are off. Turn them on in Settings anytime.",
                 pending_tasks_count=0,
                 overdue_tasks_count=0,
                 tasks=[],
-                is_quiet_hours=is_quiet,
+                is_quiet_hours=quiet,
                 opted_in=False,
             )
 
-        # Retrieve active and overdue tasks
-        pending_tasks = await TaskService.get_active_tasks(
-            user_id=str(user.id),
-            status="pending",
-            session=session,
-        )
-        overdue_tasks = await ReminderService.get_user_overdue_tasks(
-            user_id=str(user.id),
-            session=session,
-        )
-
-        overdue_count = len(overdue_tasks)
-        pending_count = len(pending_tasks)
-
-        # Synthesize friendly Raghvi greeting
-        time_greeting = (
-            "Good morning"
-            if 5 <= dt.hour < 12
-            else "Good afternoon"
-            if 12 <= dt.hour < 17
-            else "Good evening"
-        )
-        greeting = f"{time_greeting}, {user_name}!"
-
-        if pending_count == 0 and overdue_count == 0:
-            summary = (
-                "Your schedule is clear! You have no pending tasks right now. "
-                "Enjoy your day or let me know if you want to plan something new."
-            )
-        else:
-            summary_parts = []
-            if overdue_count > 0:
-                s_sfx = "s" if overdue_count > 1 else ""
-                summary_parts.append(
-                    f"You have {overdue_count} overdue task{s_sfx} that may need your attention."
-                )
-            if pending_count > 0:
-                p_sfx = "s" if pending_count > 1 else ""
-                summary_parts.append(f"You have {pending_count} pending task{p_sfx} on your list.")
-            summary = " ".join(summary_parts)
-
-        task_summaries: list[dict[str, Any]] = [
-            {
-                "id": str(t.id),
-                "title": t.title,
-                "priority": t.priority,
-                "due_date": t.due_date.isoformat() if t.due_date else None,
-            }
-            for t in pending_tasks[:10]
-        ]
-
+        plan = await day_plan(user, session, now_local)
+        pending = await TaskService.get_active_tasks(str(user.id), "pending", session)
         return BriefingResponse(
-            date=date_str,
-            greeting=greeting,
-            summary=summary,
-            pending_tasks_count=pending_count,
-            overdue_tasks_count=overdue_count,
-            tasks=task_summaries,
-            is_quiet_hours=is_quiet,
+            date=now_local.date().isoformat(),
+            greeting=hello,
+            summary=compose(plan),
+            pending_tasks_count=len(pending),
+            overdue_tasks_count=len(plan.overdue),
+            tasks=[
+                {
+                    "id": str(t.id),
+                    "title": t.title,
+                    "priority": t.priority,
+                    "due_date": t.due_date.isoformat() if t.due_date else None,
+                }
+                for t in pending[:10]
+            ],
+            events=[{"start": start.isoformat(), "title": title} for start, title in plan.events],
+            calendar=plan.calendar,
+            is_quiet_hours=quiet,
             opted_in=True,
         )
+
+    @staticmethod
+    async def mark(user: User, key: str, day: str, session: AsyncSession) -> None:
+        """Record that today's briefing went out by ``key`` (push or chat)."""
+        prefs = dict(user.preferences or {})
+        prefs[key] = day
+        user.preferences = prefs
+        await session.commit()
 
     @staticmethod
     async def update_preferences(
@@ -131,13 +285,12 @@ class BriefingService:
         prefs: BriefingPreferences,
         session: AsyncSession,
     ) -> BriefingPreferences:
-        """Update briefing opt-in and quiet hours preferences."""
+        """Update briefing opt-in, quiet hours and morning time."""
         current_prefs = dict(user.preferences or {})
         current_prefs["briefing_opt_in"] = prefs.opt_in
         current_prefs["quiet_hours_start"] = prefs.quiet_hours_start
         current_prefs["quiet_hours_end"] = prefs.quiet_hours_end
         current_prefs["morning_time"] = prefs.morning_time
-
         user.preferences = current_prefs
         await session.commit()
         return prefs

@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     reminder_sweep_seconds: int = 60
     email_sync_seconds: int = 600
     background_job_sweep_seconds: int = 30
+    # How often to look for users whose morning briefing is due (in their own time).
+    briefing_sweep_seconds: int = 900
 
     # Push notifications (Firebase Cloud Messaging)
     fcm_project_id: str = ""

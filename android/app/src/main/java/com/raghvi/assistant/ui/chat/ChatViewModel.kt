@@ -1,5 +1,6 @@
 package com.raghvi.assistant.ui.chat
 
+import android.util.Log
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -188,6 +189,10 @@ class ChatViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingHistory = true, errorMessage = null) }
             try {
+                // The first time the chat opens today, Raghvi starts with today's briefing.
+                // Optional: without Premium (402) or offline, the chat just opens as usual.
+                runCatching { ApiClient.authApi.postBriefingToChat() }
+                    .onFailure { Log.i("ChatViewModel", "No daily briefing in chat: ${it.message}") }
                 val history = ApiClient.authApi.getChatHistory(limit = 50, offset = 0)
                 _uiState.update {
                     it.copy(

@@ -19,6 +19,11 @@ def build_push_provider() -> PushProvider:
         from app.services.push.fcm import FCMProvider
 
         return FCMProvider(settings.fcm_project_id, settings.fcm_credentials_path)
+    # Say so loudly: reminders and briefings then never reach the phone.
+    logger.warning(
+        "Push notifications are OFF: FCM_PROJECT_ID and FCM_CREDENTIALS_PATH are not set, "
+        "so reminders and daily briefings are not sent to phones."
+    )
     return NoOpPushProvider()
 
 
