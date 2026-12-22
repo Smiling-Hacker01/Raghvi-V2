@@ -239,6 +239,51 @@ fun RaghviTopBar(
     )
 }
 
+/**
+ * Tabs that fit any screen: fixed and equal on a normal phone, scrollable when the screen
+ * is narrow or the user's font is large, so no label is ever cut off.
+ */
+@Composable
+fun RaghviTabs(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    badge: @Composable (Int) -> Unit = {}
+) {
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val roomy = config.screenWidthDp / labels.size.coerceAtLeast(1) >= 96 && density.fontScale <= 1.15f
+    val tabs: @Composable () -> Unit = {
+        labels.forEachIndexed { index, label ->
+            androidx.compose.material3.Tab(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                text = {
+                    androidx.compose.material3.BadgedBox(badge = { badge(index) }) {
+                        Text(
+                            label,
+                            maxLines = 1,
+                            fontWeight = if (selected == index) androidx.compose.ui.text.font.FontWeight.SemiBold
+                            else androidx.compose.ui.text.font.FontWeight.Normal
+                        )
+                    }
+                }
+            )
+        }
+    }
+    if (roomy) {
+        androidx.compose.material3.TabRow(selectedTabIndex = selected, modifier = modifier, tabs = tabs)
+    } else {
+        androidx.compose.material3.ScrollableTabRow(
+            selectedTabIndex = selected,
+            modifier = modifier,
+            edgePadding = Spacing.lg,
+            tabs = tabs
+        )
+    }
+}
+
 /** A small, muted heading above a group of content. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {

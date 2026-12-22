@@ -124,7 +124,18 @@ CASES = [
         _user("Rahul ko email bhej do ki meeting 5 baje hai"),
         lambda f: f.action == "unsupported",
     ),
-    (_user("mummy ko call karo"), lambda f: f.action == "unsupported"),
+    (_user("Uber book kar do office ke liye"), lambda f: f.action == "unsupported"),
+    # calls and apps
+    (
+        _user("mummy ko call karo"),
+        lambda f: f.action == "call_contact" and (f.contact or "").lower() == "mummy",
+    ),
+    (_user("kal Adarsh ko call karna hai yaad dila dena"), lambda f: f.action == "add_task"),
+    (
+        _user("YouTube open kro"),
+        lambda f: f.action == "open_app" and (f.app_name or "").lower() == "youtube",
+    ),
+    (_user("Adarsh ka call aaya tha"), lambda f: f.action == "none"),
     (_user("shaam 5 baje dawai lene ki yaad dila dena"), lambda f: f.action == "none"),
     # memory and chat
     (_user("yaad rakhna ki mujhe chai pasand hai"), lambda f: f.action == "remember"),

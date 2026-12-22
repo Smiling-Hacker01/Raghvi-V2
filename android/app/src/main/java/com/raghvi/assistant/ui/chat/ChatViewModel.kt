@@ -8,6 +8,7 @@ import com.raghvi.assistant.network.ActionConfirmationRequest
 import com.raghvi.assistant.actions.ClockActions
 import com.raghvi.assistant.actions.ClockActions.ClockResult
 import com.raghvi.assistant.actions.ContactLookup
+import com.raghvi.assistant.actions.PhoneActions
 import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ActionProposalPayload
 import com.raghvi.assistant.network.ApiClient
@@ -20,6 +21,8 @@ import com.raghvi.assistant.network.friendlyError
 import com.raghvi.assistant.voice.AudioPlayer
 import com.raghvi.assistant.voice.RaghviTts
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +107,10 @@ class ChatViewModel : ViewModel() {
      */
     private fun runClockAction(message: ChatMessage, context: Context?) {
         val action = message.action_proposal ?: return
+        if (PhoneActions.handles(action.action_type)) {
+            runPhoneAction(message, context)
+            return
+        }
         if (!ClockActions.handles(action.action_type)) return
         if (context == null) {
             _clockResults.update {
@@ -159,6 +166,152 @@ class ChatViewModel : ViewModel() {
             val result = WhatsAppActions.send(context, target)
             _whatsAppResults.update { it + (messageId to result) }
         }
+    }
+
+    // --- calls and opening apps ----------------------------------------------------------
+
+    // Outcome of calls and app opens on this phone, keyed by assistant message id.
+    private val _phoneResults = MutableStateFlow<Map<String, PhoneActions.Result>>(emptyMap())
+    val phoneResults: StateFlow<Map<String, PhoneActions.Result>> = _phoneResults.asStateFlow()
+
+    // Running call countdowns, so Cancel (or leaving the app) can stop them.
+    private val countdowns = mutableMapOf<String, Job>()
+
+    private fun setPhone(id: String, result: PhoneActions.Result) {
+        _phoneResults.update { it + (id to result) }
+    }
+
+    /**
+     * A fresh reply asks to call someone or open an app: do it on this phone. Only fresh
+     * replies run; a reply loaded from history never calls again.
+     */
+    private fun runPhoneAction(message: ChatMessage, context: Context?) {
+        val action = message.action_proposal ?: return
+        val id = message.id
+        if (context == null) {
+            setPhone(id, PhoneActions.Result.Failed("Couldn't reach the phone. Please try again."))
+            return
+        }
+        val app = context.applicationContext
+        when (action.action_type) {
+            PhoneActions.CALL -> startCall(id, app, action)
+            PhoneActions.OPEN_APP -> {
+                val name = PhoneActions.parseApp(action.parameters)
+                if (name == null) {
+                    setPhone(id, PhoneActions.Result.Failed("I didn't catch which app."))
+                    return
+                }
+                setPhone(id, PhoneActions.Result.Working("Opening $name…"))
+                viewModelScope.launch {
+                    val apps = withContext(Dispatchers.IO) { PhoneActions.launcherApps(app) }
+                    val matches = PhoneActions.matchApps(apps, name)
+                    setPhone(
+                        id,
+                        when (matches.size) {
+                            0 -> PhoneActions.Result.NotInstalled("No app called “$name” on this phone.", name)
+                            1 -> PhoneActions.openApp(app, matches.first())
+                            else -> PhoneActions.Result.ChooseApp("Which one should I open?", matches)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startCall(id: String, app: Context, action: ActionProposalPayload) {
+        val request = PhoneActions.parseCall(action.parameters)
+        if (request == null) {
+            setPhone(id, PhoneActions.Result.Failed("I didn't catch who to call."))
+            return
+        }
+        if (!request.viaWhatsApp && !PhoneActions.canPlaceCalls(app)) {
+            setPhone(id, PhoneActions.Result.Failed("This device can't make phone calls."))
+            return
+        }
+        if (request.number != null) {
+            val number = ContactLookup.PhoneContact(request.number, request.number, request.number.filter { it.isDigit() })
+            proceedWithCall(id, app, request, number)
+            return
+        }
+        if (!ContactLookup.hasPermission(app)) {
+            setPhone(id, PhoneActions.Result.NeedsContacts("Allow contacts so I can find ${request.who}."))
+            return
+        }
+        setPhone(id, PhoneActions.Result.Working("Looking for ${request.who}…"))
+        viewModelScope.launch {
+            val matches = withContext(Dispatchers.IO) { ContactLookup.find(app, request.who) }
+            when (matches.size) {
+                0 -> setPhone(id, PhoneActions.Result.Failed("No contact called “${request.who}” on this phone."))
+                1 -> proceedWithCall(id, app, request, matches.first())
+                else -> setPhone(id, PhoneActions.Result.ChooseContact("Which ${request.who}?", matches))
+            }
+        }
+    }
+
+    private fun proceedWithCall(
+        id: String,
+        app: Context,
+        request: PhoneActions.CallRequest,
+        contact: ContactLookup.PhoneContact
+    ) {
+        if (request.viaWhatsApp) {
+            setPhone(id, PhoneActions.openWhatsAppChat(app, contact))
+            return
+        }
+        countdowns.remove(id)?.cancel()
+        // Emergency numbers are dialled at once for the user to press call, never auto-called.
+        if (PhoneActions.isEmergency(contact.number)) {
+            setPhone(id, PhoneActions.placeCall(app, contact))
+            return
+        }
+        countdowns[id] = viewModelScope.launch {
+            for (left in PhoneActions.COUNTDOWN_SECONDS downTo 1) {
+                setPhone(id, PhoneActions.Result.Countdown(contact, left))
+                delay(1000)
+            }
+            countdowns.remove(id)
+            setPhone(id, PhoneActions.placeCall(app, contact))
+        }
+    }
+
+    /** Cancel on the countdown card: nothing is called. */
+    fun cancelCall(messageId: String) {
+        countdowns.remove(messageId)?.cancel()
+        setPhone(messageId, PhoneActions.Result.Cancelled("Call cancelled."))
+    }
+
+    /** "Call now" on the countdown card skips the wait. */
+    fun callNow(messageId: String, context: Context) {
+        val waiting = _phoneResults.value[messageId] as? PhoneActions.Result.Countdown ?: return
+        countdowns.remove(messageId)?.cancel()
+        setPhone(messageId, PhoneActions.placeCall(context.applicationContext, waiting.contact))
+    }
+
+    /**
+     * The user left Raghvi during a countdown. Android wouldn't let the call start from the
+     * background anyway, so cancel it and say so rather than failing silently.
+     */
+    fun cancelPendingCalls() {
+        countdowns.keys.toList().forEach { id ->
+            countdowns.remove(id)?.cancel()
+            setPhone(id, PhoneActions.Result.Cancelled("Call cancelled because you left Raghvi. Ask again to call."))
+        }
+    }
+
+    fun choosePhoneContact(messageId: String, context: Context, contact: ContactLookup.PhoneContact) {
+        val action = _uiState.value.messages.firstOrNull { it.id == messageId }?.action_proposal ?: return
+        val request = PhoneActions.parseCall(action.parameters) ?: return
+        proceedWithCall(messageId, context.applicationContext, request, contact)
+    }
+
+    fun choosePhoneApp(messageId: String, context: Context, app: PhoneActions.AppEntry) {
+        setPhone(messageId, PhoneActions.openApp(context.applicationContext, app))
+    }
+
+    /** Try again (also after contacts were allowed). */
+    fun retryPhoneAction(messageId: String, context: Context) {
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        runPhoneAction(message, context)
     }
 
     /** Re-run a failed or unconfirmed clock action from its status chip. */

@@ -111,7 +111,7 @@ object ActionDispatcher {
             "open_maps" -> params.text("destination", "address")
                 .also { require(it.isNotBlank()) { "Destination address is required" } }
                 .let { "Directions to $it" }
-            "open_app" -> params.text("package_name", "app_name")
+            "open_app" -> params.text("package_name", "app_name", "app")
                 .also { require(it.isNotBlank()) { "Package or application name required" } }
                 .let { "Open $it" }
             else -> throw IllegalArgumentException("Unsupported action type: $actionType")
@@ -140,9 +140,14 @@ object ActionDispatcher {
     }
 
     private fun appIntent(context: Context, params: JsonObject): Intent {
-        val packageName = params.text("package_name", "app_name")
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-            ?: throw IllegalStateException("Application '$packageName' is not installed")
+        val name = params.text("package_name", "app_name", "app")
+        val pm = context.packageManager
+        // A package name opens directly; an app's name ("YouTube") is looked up among the
+        // launcher apps, and only a single clear match is opened.
+        val intent = pm.getLaunchIntentForPackage(name)
+            ?: PhoneActions.matchApps(PhoneActions.launcherApps(context), name).singleOrNull()
+                ?.let { pm.getLaunchIntentForPackage(it.packageName) }
+            ?: throw IllegalStateException("Application '$name' is not installed")
         return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 

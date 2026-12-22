@@ -135,6 +135,11 @@ fun ChatScreen(
     val meetingStates by chatViewModel.meetingStates.collectAsState()
     val clockResults by chatViewModel.clockResults.collectAsState()
     val whatsAppResults by chatViewModel.whatsAppResults.collectAsState()
+    val phoneResults by chatViewModel.phoneResults.collectAsState()
+    // Android won't start a call once Raghvi is in the background: stop any countdown.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+        chatViewModel.cancelPendingCalls()
+    }
     // When the keyboard is open we hide the bottom nav and lift the composer above the
     // keyboard, so the chat layout doesn't jump/break while typing.
     val imeVisible = WindowInsets.isImeVisible
@@ -254,6 +259,12 @@ fun ChatScreen(
                                 clockResult = clockResults[message.id],
                                 onRetryClock = { chatViewModel.retryClockAction(message.id, context) },
                                 whatsAppResult = whatsAppResults[message.id],
+                                phoneResult = phoneResults[message.id],
+                                onCancelCall = { chatViewModel.cancelCall(message.id) },
+                                onCallNow = { chatViewModel.callNow(message.id, context) },
+                                onChoosePhoneContact = { chatViewModel.choosePhoneContact(message.id, context, it) },
+                                onChoosePhoneApp = { chatViewModel.choosePhoneApp(message.id, context, it) },
+                                onRetryPhone = { chatViewModel.retryPhoneAction(message.id, context) },
                                 onSendWhatsApp = { chatViewModel.sendWhatsApp(message.id, context) },
                                 onChooseWhatsAppContact = { contact ->
                                     if (contact == null) {
@@ -534,6 +545,12 @@ fun MessageBubble(
     clockResult: ClockActions.ClockResult? = null,
     onRetryClock: () -> Unit = {},
     whatsAppResult: com.raghvi.assistant.actions.WhatsAppActions.Result? = null,
+    phoneResult: com.raghvi.assistant.actions.PhoneActions.Result? = null,
+    onCancelCall: () -> Unit = {},
+    onCallNow: () -> Unit = {},
+    onChoosePhoneContact: (com.raghvi.assistant.actions.ContactLookup.PhoneContact) -> Unit = {},
+    onChoosePhoneApp: (com.raghvi.assistant.actions.PhoneActions.AppEntry) -> Unit = {},
+    onRetryPhone: () -> Unit = {},
     onSendWhatsApp: () -> Unit = {},
     onChooseWhatsAppContact: (com.raghvi.assistant.actions.ContactLookup.PhoneContact?) -> Unit = {},
     onToggleAudio: () -> Unit = {},
@@ -573,7 +590,17 @@ fun MessageBubble(
             }
 
             if (!isUser && message.action_proposal != null) {
-                if (ClockActions.handles(message.action_proposal.action_type)) {
+                if (com.raghvi.assistant.actions.PhoneActions.handles(message.action_proposal.action_type)) {
+                    PhoneActionCard(
+                        actionType = message.action_proposal.action_type,
+                        result = phoneResult,
+                        onCancel = onCancelCall,
+                        onCallNow = onCallNow,
+                        onChooseContact = onChoosePhoneContact,
+                        onChooseApp = onChoosePhoneApp,
+                        onRetry = onRetryPhone
+                    )
+                } else if (ClockActions.handles(message.action_proposal.action_type)) {
                     ClockActionStatus(result = clockResult, onRetry = onRetryClock)
                 } else if (message.action_proposal.action_type == "send_whatsapp_message") {
                     WhatsAppDraftCard(message.action_proposal, whatsAppResult, onSendWhatsApp, onChooseWhatsAppContact)

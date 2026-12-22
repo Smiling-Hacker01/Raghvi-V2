@@ -49,6 +49,8 @@ Action = Literal[
     "reschedule_task",
     "drop_task",
     "view_tasks",
+    "call_contact",
+    "open_app",
     "unsupported",
 ]
 
@@ -97,6 +99,10 @@ class UnderstoodRequest(BaseModel):
     task: str | None = None
     priority: Literal["low", "medium", "high", "urgent"] | None = None
     task_kind: Literal["task", "habit", "goal"] | None = None
+    # Calls and apps: the phone finds the contact or the app.
+    phone_number: str | None = None
+    via_whatsapp: bool = False
+    app_name: str | None = None
     # Something Raghvi can't do (yet): a few words saying what it was.
     unsupported_what: str | None = None
 
@@ -119,7 +125,8 @@ ACTIONS (pick exactly one):
   who it is from; account work/personal/college if they say; unread_only only if they
   say unread.
 - reply_email: reply to an email. message = what to say, if they said it.
-- check_whatsapp: read WhatsApp messages. contact if they name someone.
+- check_whatsapp: read WhatsApp messages. contact if they name someone. (Just opening the
+  WhatsApp app is open_app.)
 - send_whatsapp: send a WhatsApp message. contact = the person exactly as named.
   message = the words to send, taken from what the user said, in the same script they
   used (you may turn "bol do ki main late hoon" into "Main late hoon", or "बोल दो कि मैं
@@ -162,11 +169,17 @@ ACTIONS (pick exactly one):
   do", "stop tracking padhai"). task = which one.
 - view_tasks: they ask what is on their task/to-do list or what they have to do
   ("mere tasks batao", "aaj kya kya karna hai", "what's pending"). date if they name a day.
+- call_contact: phone someone NOW ("Adarsh ko call karo", "call mom", "mummy ko phone
+  lagao", "9876543210 pe call karo"). contact = the person exactly as named; phone_number
+  if they gave digits; via_whatsapp if they say a WhatsApp call. A call to make later or a
+  reminder to call is add_task; talking about a call that happened is none.
+- open_app: open an app on their phone ("YouTube kholo", "open Instagram", "whatsapp open
+  karna jara"). app_name = the app as named, in English letters ("YouTube").
 - remember: they ask Raghvi to remember something. memory = what, in their words.
 - forget: they ask Raghvi to forget something. memory = what.
 - unsupported: they clearly want Raghvi to DO something on their phone or accounts that
-  is not in this list (send a new email, make a phone call, book a cab, play music,
-  pay someone). unsupported_what = a few words saying what. If it IS one of the actions
+  is not in this list (send a new email, book a cab, play a song, pay someone).
+  unsupported_what = a few words saying what. If it IS one of the actions
   above but details are missing ("Rahul ko whatsapp karo"), use that action with the
   missing details empty, never unsupported.
 - none: anything else — chatting, questions about how things work, opinions, asking

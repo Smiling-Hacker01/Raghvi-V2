@@ -159,6 +159,7 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     from app.services.communication_service import CommunicationService
     from app.services.device_commands import parse_device_command
     from app.services.memory.commands import parse_memory_command
+    from app.services.phone_commands import parse_phone_command
     from app.services.task_commands import parse_task_command
     from app.services.whatsapp_commands import WhatsAppCommand, parse_whatsapp_command
 
@@ -181,6 +182,11 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     calendar = parse_calendar_command(text)
     if calendar:
         return TurnRequest("calendar", calendar, CHECKING_CALENDAR, "parsers", memory)
+    # Before tasks and WhatsApp: "Adarsh ko call karo" is a call now (a call later is a
+    # task, which this leaves alone), and "WhatsApp kholo" opens the app, not a chat.
+    phone = parse_phone_command(text)
+    if phone:
+        return TurnRequest("device", phone, None, "parsers", memory)
     # After the calendar ("reschedule my meeting" is a calendar change), before WhatsApp
     # ("Sahil ko message karne ka reminder laga do" is a task, not a send).
     task = parse_task_command(text)
@@ -291,6 +297,16 @@ def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
         "remove_attendees",
     ):
         return TurnRequest("calendar", calendar_command(u), CHECKING_CALENDAR)
+    if action == "call_contact":
+        from app.services.phone_commands import call_command
+
+        return TurnRequest(
+            "device", call_command(_clean(u.contact), _clean(u.phone_number), u.via_whatsapp)
+        )
+    if action == "open_app":
+        from app.services.phone_commands import open_app_command
+
+        return TurnRequest("device", open_app_command(_clean(u.app_name)))
     if action == "unsupported":
         return TurnRequest("unsupported", _clean(u.unsupported_what) or "that")
     if action in ("remember", "forget"):

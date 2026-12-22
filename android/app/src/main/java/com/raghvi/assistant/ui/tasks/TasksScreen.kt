@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -41,6 +44,8 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -84,7 +89,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import com.raghvi.assistant.ui.components.RaghviEmptyState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TasksScreen(
     onNavigateBack: () -> Unit = {},
@@ -167,35 +172,30 @@ fun TasksScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Error banner
-            if (uiState.errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            uiState.errorMessage ?: "",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { viewModel.dismissError() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                    }
-                }
+            uiState.errorMessage?.let {
+                com.raghvi.assistant.ui.components.StatusBanner(message = it, onDismiss = { viewModel.dismissError() })
             }
-
-            // Quick Create Task Card (Expandable)
+            val visible = uiState.visible(today, zone)
+            // One list scrolls everything (form, tabs, tasks), so nothing is squeezed out in
+            // landscape or with the keyboard open; the tabs stay pinned at the top.
+            PullToRefreshBox(
+                isRefreshing = uiState.isLoading && uiState.tasks.isNotEmpty(),
+                onRefresh = { viewModel.loadTasks() },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(bottom = Spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    item(key = "create") {
             Card(
                 modifier = Modifier
+                    .widthIn(max = Sizes.contentMax)
                     .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                    .padding(horizontal = Spacing.lg)
+                    .padding(top = Spacing.sm),
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -261,7 +261,7 @@ fun TasksScreen(
 
                             // What kind of task
                             Text("Type", style = MaterialTheme.typography.labelSmall)
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 modifier = Modifier.padding(top = Spacing.xs)
                             ) {
@@ -315,7 +315,7 @@ fun TasksScreen(
                             Spacer(modifier = Modifier.height(Spacing.sm))
 
                             Text("Priority", style = MaterialTheme.typography.labelSmall)
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 modifier = Modifier.padding(top = Spacing.xs)
                             ) {
@@ -363,80 +363,71 @@ fun TasksScreen(
                     }
                 }
             }
-
-            // Sections: today's tasks, daily habits, goals (and later days), history
-            TabRow(selectedTabIndex = uiState.section.ordinal) {
-                TaskSection.entries.forEach { section ->
-                    val count = uiState.counts[section] ?: 0
-                    val selected = uiState.section == section
-                    Tab(
-                        selected = selected,
-                        onClick = { viewModel.setSection(section) },
-                        text = {
-                            BadgedBox(
-                                badge = {
-                                    // History only grows; a count there is noise.
-                                    if (count > 0 && section != TaskSection.HISTORY) {
-                                        Badge(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ) { Text(if (count > 99) "99+" else "$count") }
+                    }
+                    stickyHeader(key = "tabs") {
+                        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                            Box(contentAlignment = Alignment.Center) {
+                                com.raghvi.assistant.ui.components.RaghviTabs(
+                                    labels = TaskSection.entries.map { it.label },
+                                    selected = uiState.section.ordinal,
+                                    onSelect = { viewModel.setSection(TaskSection.entries[it]) },
+                                    modifier = Modifier
+                                        .widthIn(max = Sizes.contentMax)
+                                        .fillMaxWidth(),
+                                    badge = { index ->
+                                        val section = TaskSection.entries[index]
+                                        val count = uiState.counts[section] ?: 0
+                                        // History only grows; a count there is noise.
+                                        if (count > 0 && section != TaskSection.HISTORY) {
+                                            Badge(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ) { Text(if (count > 99) "99+" else "$count") }
+                                        }
                                     }
-                                }
-                            ) {
-                                Text(
-                                    section.label,
-                                    maxLines = 1,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
                         }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(Spacing.sm))
-
-            // Task List
-            val visible = uiState.visible(today, zone)
-            if (uiState.isLoading && uiState.tasks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = uiState.isLoading,
-                    onRefresh = { viewModel.loadTasks() },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (visible.isEmpty()) {
-                        val isError = uiState.errorMessage != null
-                        RaghviEmptyState(
-                            icon = if (isError) Icons.Default.CloudOff else Icons.Default.TaskAlt,
-                            title = if (isError) "Can't load your tasks" else when (uiState.section) {
-                                TaskSection.TODAY -> "Nothing left for today"
-                                TaskSection.HABITS -> "No daily habits yet"
-                                TaskSection.GOALS -> "No goals or plans for later"
-                                TaskSection.HISTORY -> "Nothing finished yet"
-                            },
-                            subtitle = if (isError)
-                                "Check your connection and pull down to try again."
-                            else when (uiState.section) {
-                                TaskSection.HABITS -> "Tell Raghvi \"roz subah gym track karna\", or add one above."
-                                TaskSection.GOALS -> "Goals with a deadline and tasks for later days show here."
-                                TaskSection.HISTORY -> "Done and missed tasks show up here."
-                                TaskSection.TODAY -> "Add one above, or just tell Raghvi."
-                            },
-                            actionLabel = if (isError) "Try again" else null,
-                            onAction = if (isError) ({ viewModel.loadTasks() }) else null
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.sm)
-                        ) {
-                            items(visible, key = { it.id }) { task ->
+                    }
+                    when {
+                        uiState.isLoading && uiState.tasks.isEmpty() -> item(key = "loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = Spacing.xxxl),
+                                contentAlignment = Alignment.Center
+                            ) { CircularProgressIndicator() }
+                        }
+                        visible.isEmpty() -> item(key = "empty") {
+                            val isError = uiState.errorMessage != null
+                            RaghviEmptyState(
+                                icon = if (isError) Icons.Default.CloudOff else Icons.Default.TaskAlt,
+                                title = if (isError) "Can't load your tasks" else when (uiState.section) {
+                                    TaskSection.TODAY -> "Nothing left for today"
+                                    TaskSection.HABITS -> "No daily habits yet"
+                                    TaskSection.GOALS -> "No goals or plans for later"
+                                    TaskSection.HISTORY -> "Nothing finished yet"
+                                },
+                                subtitle = if (isError)
+                                    "Check your connection and pull down to try again."
+                                else when (uiState.section) {
+                                    TaskSection.HABITS -> "Tell Raghvi \"roz subah gym track karna\", or add one above."
+                                    TaskSection.GOALS -> "Goals with a deadline and tasks for later days show here."
+                                    TaskSection.HISTORY -> "Done and missed tasks show up here."
+                                    TaskSection.TODAY -> "Add one above, or just tell Raghvi."
+                                },
+                                actionLabel = if (isError) "Try again" else null,
+                                onAction = if (isError) ({ viewModel.loadTasks() }) else null,
+                                modifier = Modifier.widthIn(max = Sizes.contentMax),
+                                scrollable = false
+                            )
+                        }
+                        else -> items(visible, key = { it.id }) { task ->
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = Sizes.contentMax)
+                                    .padding(horizontal = Spacing.lg)
+                            ) {
                                 TaskCard(
                                     task = task,
                                     today = today,
@@ -507,7 +498,7 @@ fun TasksScreen(
 
                     // Priority row
                     Text("Priority", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         listOf("low", "medium", "high").forEach { p ->
                             FilterChip(
                                 selected = editPriority.equals(p, ignoreCase = true),
@@ -520,7 +511,7 @@ fun TasksScreen(
                     // Status row (a habit stays open; it is ticked off day by day)
                     if (task.kind != "habit") {
                         Text("Status", style = MaterialTheme.typography.labelSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             listOf("pending" to "To do", "in_progress" to "In progress", "completed" to "Done").forEach { (st, label) ->
                                 FilterChip(
                                     selected = editStatus.equals(st, ignoreCase = true),
@@ -770,22 +761,34 @@ fun TaskCard(
                 }
             }
 
-            // Action Buttons
-            Row {
-                IconButton(onClick = onEdit) {
+            // Edit and delete live in one menu, leaving the title room on narrow phones.
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
                     Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit Task",
-                        modifier = Modifier.size(Sizes.iconMd),
-                        tint = MaterialTheme.colorScheme.outline
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More options for ${task.title}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Delete Task",
-                        modifier = Modifier.size(Sizes.iconMd),
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onEdit()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        }
                     )
                 }
             }

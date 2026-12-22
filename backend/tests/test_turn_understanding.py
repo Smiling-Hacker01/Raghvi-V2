@@ -458,11 +458,11 @@ def test_a_name_filed_as_a_title_word_still_finds_the_event():
 
 
 async def test_what_raghvi_cant_do_is_said_honestly(test_session, user):
-    req = from_understanding(form(action="unsupported", unsupported_what="call Mummy"), [])
+    req = from_understanding(form(action="unsupported", unsupported_what="book a cab"), [])
     assert req.kind == "unsupported"
-    out = await carry_out(req, "mummy ko call karo", str(user.id), test_session, "UTC")
+    out = await carry_out(req, "cab book karo", str(user.id), test_session, "UTC")
     assert out.action is None
-    assert "call Mummy" in out.context and "Never say it is done" in out.context
+    assert "book a cab" in out.context and "Never say it is done" in out.context
 
 
 # ── When Gemini can't be asked, the parsers cover the same requests ──────────
