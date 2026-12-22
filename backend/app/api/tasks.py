@@ -174,7 +174,11 @@ async def update_task(
             description=request.description,
             status=request.status,
             priority=request.priority,
-            due_date=request.due_date,
+            due_date=(
+                request.due_date.astimezone(UTC).replace(tzinfo=None)
+                if request.due_date is not None and request.due_date.tzinfo is not None
+                else request.due_date
+            ),
             tags=request.tags,
             session=session,
         )

@@ -530,6 +530,31 @@ async def test_api_status_filter_still_works(client: AsyncClient, auth_headers: 
     assert [t["title"] for t in done["tasks"]] == ["Milk"]
 
 
+async def test_api_edit_stores_an_aware_deadline_in_utc(client: AsyncClient, auth_headers: dict):
+    task = (await client.post("/tasks", json={"title": "Milk"}, headers=auth_headers)).json()
+    edited = await client.patch(
+        f"/tasks/{task['id']}",
+        json={"due_date": "2026-12-24T09:00:00+05:30"},
+        headers=auth_headers,
+    )
+    assert edited.status_code == 200
+    assert datetime.fromisoformat(edited.json()["due_date"]).replace(tzinfo=None) == datetime(
+        2026, 12, 24, 3, 30
+    )
+
+
+async def test_api_trying_a_failed_task_again_counts_the_move(
+    client: AsyncClient, auth_headers: dict
+):
+    task = (await client.post("/tasks", json={"title": "Milk"}, headers=auth_headers)).json()
+    url = f"/tasks/{task['id']}"
+    failed = (await client.patch(url, json={"status": "failed"}, headers=auth_headers)).json()
+    assert failed["status"] == "failed" and failed["failed_at"] is not None
+    again = (await client.patch(url, json={"status": "pending"}, headers=auth_headers)).json()
+    assert again["status"] == "pending" and again["failed_at"] is None
+    assert again["reschedule_count"] == 1
+
+
 def test_default_due_per_kind():
     now = datetime(2026, 12, 22, 20, tzinfo=IST)
     assert default_due("habit", "Asia/Kolkata", now) is None

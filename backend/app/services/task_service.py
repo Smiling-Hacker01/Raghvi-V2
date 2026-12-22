@@ -177,6 +177,9 @@ class TaskService:
                 task.failed_at = task.failed_at or now
             elif status in OPEN_STATUSES:
                 # Reopened (e.g. a failed task given another day).
+                if task.failed_at is not None:
+                    task.reschedule_count = (task.reschedule_count or 0) + 1
+                    task.followed_up_at = None
                 task.failed_at = None
                 task.completed_at = None
         if priority is not None:

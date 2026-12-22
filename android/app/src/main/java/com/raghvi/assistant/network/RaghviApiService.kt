@@ -276,7 +276,15 @@ data class TaskItem(
     val due_date: String? = null,
     val completed_at: String? = null,
     val tags: String? = null,
-    val auto_extracted: Boolean = false
+    val auto_extracted: Boolean = false,
+    /** "task" (one day), "habit" (every day) or "goal" (has a deadline). */
+    val kind: String = "task",
+    val failed_at: String? = null,
+    val remind_time: String? = null,
+    val reschedule_count: Int = 0,
+    /** Habits: checked off today, and done days in a row. */
+    val done_today: Boolean = false,
+    val streak: Int = 0
 )
 
 @Serializable
@@ -285,7 +293,8 @@ data class TaskListResponse(
     val total: Int = 0,
     val pending_count: Int = 0,
     val in_progress_count: Int = 0,
-    val completed_count: Int = 0
+    val completed_count: Int = 0,
+    val failed_count: Int = 0
 )
 
 @Serializable
@@ -294,7 +303,9 @@ data class TaskCreateRequest(
     val description: String? = null,
     val priority: String = "medium",
     val due_date: String? = null,
-    val tags: String? = null
+    val tags: String? = null,
+    val kind: String = "task",
+    val remind_time: String? = null
 )
 
 @Serializable

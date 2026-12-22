@@ -162,12 +162,9 @@ class VoiceAudioIntegrationTest {
     @Test
     fun testTasksAndMemoriesCrudUiStates() {
         val tasksState = com.raghvi.assistant.ui.tasks.TasksUiState(
-            pendingCount = 3,
-            completedCount = 5,
-            selectedFilter = "pending"
+            section = com.raghvi.assistant.ui.tasks.TaskSection.GOALS
         )
-        assertEquals(3, tasksState.pendingCount)
-        assertEquals("pending", tasksState.selectedFilter)
+        assertEquals(com.raghvi.assistant.ui.tasks.TaskSection.GOALS, tasksState.section)
 
         val memoriesState = com.raghvi.assistant.ui.memories.MemoriesUiState(
             selectedTab = 1

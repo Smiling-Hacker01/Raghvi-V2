@@ -93,7 +93,7 @@ class UiStateTests {
     @Test
     fun testTasksUiStateFilteringAndStatus() {
         val initial = TasksUiState()
-        assertNull(initial.selectedFilter)
+        assertEquals(com.raghvi.assistant.ui.tasks.TaskSection.TODAY, initial.section)
 
         val task1 = TaskItem(
             id = "task-1",
@@ -115,14 +115,12 @@ class UiStateTests {
 
         val state = initial.copy(
             tasks = listOf(task1, task2),
-            pendingCount = 1,
-            completedCount = 1,
-            selectedFilter = "pending"
+            section = com.raghvi.assistant.ui.tasks.TaskSection.HISTORY,
+            counts = mapOf(com.raghvi.assistant.ui.tasks.TaskSection.HISTORY to 1)
         )
 
-        assertEquals("pending", state.selectedFilter)
-        assertEquals(1, state.pendingCount)
-        assertEquals(1, state.completedCount)
+        assertEquals(com.raghvi.assistant.ui.tasks.TaskSection.HISTORY, state.section)
+        assertEquals(1, state.counts[com.raghvi.assistant.ui.tasks.TaskSection.HISTORY])
         assertEquals(2, state.tasks.size)
     }
 
