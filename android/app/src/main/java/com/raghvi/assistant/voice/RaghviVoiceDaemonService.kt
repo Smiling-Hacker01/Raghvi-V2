@@ -19,6 +19,7 @@ import com.raghvi.assistant.MainActivity
 import com.raghvi.assistant.R
 import com.raghvi.assistant.actions.ActionDispatcher
 import com.raghvi.assistant.actions.ClockActions
+import com.raghvi.assistant.actions.PhoneActions
 import com.raghvi.assistant.actions.WhatsAppActions
 import com.raghvi.assistant.network.ApiClient
 import com.raghvi.assistant.network.LiveGeminiVoiceRequest
@@ -158,6 +159,12 @@ class RaghviVoiceDaemonService : Service() {
                             applicationContext,
                             "Notifications are off, so I couldn't set it. Open the app and ask me again."
                         )
+                    }
+                } else if (proposal != null && PhoneActions.handles(proposal.action_type)) {
+                    // A call or an app can't start from the background either: tap to run it.
+                    PhoneActions.notifyToRun(applicationContext, proposal.action_type, proposal.parameters)?.let { problem ->
+                        Log.w(TAG, "Phone action ${proposal.action_type} not shown: $problem")
+                        RaghviTts.speak(applicationContext, problem)
                     }
                 } else if (proposal?.action_type == "send_whatsapp_message") {
                     // Never send on a voice command alone: ask for a tap on a notification.

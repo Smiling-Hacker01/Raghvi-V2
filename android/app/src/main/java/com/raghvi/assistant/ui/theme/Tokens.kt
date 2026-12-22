@@ -44,6 +44,9 @@ object Sizes {
     val avatar = 40.dp
     val progressSm = 16.dp
     val hairline = 1.dp
+
+    /** Widest a column of content gets, so lists stay readable on tablets and in landscape. */
+    val contentMax = 640.dp
 }
 
 /** Corner radii. Cards use medium, sheets and the composer large, pills full. */

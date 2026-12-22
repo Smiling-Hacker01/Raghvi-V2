@@ -212,7 +212,24 @@ class DeviceCommand:
             + (f" ({self.summary})" if self.summary else ""),
             "dismiss_alarm": f"ask the phone's Clock app to turn off the alarm: {self.summary}",
             "dismiss_timer": "ask the phone's Clock app to stop the running timer",
+            "call_contact": (
+                f"open their WhatsApp chat with {self.summary.removesuffix(' on WhatsApp')} "
+                "so they can tap the call button"
+                if self.parameters.get("via") == "whatsapp"
+                else f"find {self.summary} in their contacts and call after a 3-second "
+                "countdown they can cancel (it asks which one if several match)"
+            ),
+            "open_app": f"open the {self.summary} app, if it is installed",
         }[self.kind]
+        if self.kind in ("call_contact", "open_app"):
+            return (
+                f"[DEVICE ACTION: {self.kind.upper()}]\n"
+                f"Right after this reply, the user's phone will {doing}.\n"
+                "Only the phone can confirm the result, and it shows it on screen. Say in one "
+                "short line that you are doing it on their phone now (e.g. 'Adarsh ko call "
+                "laga rahi hoon', 'YouTube khol rahi hoon'); never say the call connected or "
+                "the app is open, and never say you can't make calls or open apps."
+            )
         return (
             f"[DEVICE ACTION: {self.kind.upper()}]\n"
             f"Right after this reply, the user's phone will {doing}.\n"

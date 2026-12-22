@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,8 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -66,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.MemoryItem
 import com.raghvi.assistant.ui.components.RaghviBottomBar
 import com.raghvi.assistant.ui.components.RaghviEmptyState
+import com.raghvi.assistant.ui.components.RaghviTabs
 import com.raghvi.assistant.ui.components.RaghviTopBar
 import com.raghvi.assistant.ui.components.StatusBanner
 import com.raghvi.assistant.ui.theme.Sizes
@@ -77,7 +77,7 @@ import java.time.ZoneId
 /** Search shows once there is enough to search through. */
 private const val SEARCH_FROM = 4
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MemoriesScreen(
     onNavigateBack: () -> Unit = {},
@@ -135,106 +135,128 @@ fun MemoriesScreen(
                 StatusBanner(message = it, onDismiss = viewModel::dismissError)
             }
 
-            // Teach Raghvi something: one line, like the chat box.
-            OutlinedTextField(
-                value = newMemoryText,
-                onValueChange = { newMemoryText = it },
-                placeholder = { Text("Tell Raghvi something to remember") },
-                supportingText = { Text("e.g. \"Didi ka birthday 15 November ko hai\"") },
-                trailingIcon = {
-                    if (uiState.isSaving) {
-                        CircularProgressIndicator(modifier = Modifier.size(Sizes.iconMd), strokeWidth = Spacing.xxs)
-                    } else {
-                        IconButton(onClick = ::save, enabled = newMemoryText.isNotBlank()) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Remember this",
-                                tint = if (newMemoryText.isNotBlank()) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = { if (newMemoryText.isNotBlank()) save() }),
-                maxLines = 3,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.screen, vertical = Spacing.sm)
-            )
-
-            TabRow(selectedTabIndex = uiState.selectedTab) {
-                MemoryTab("Saved", saved.size, onSavedTab, highlight = false) { viewModel.selectTab(0) }
-                MemoryTab("To review", toReview.size, !onSavedTab, highlight = true) { viewModel.selectTab(1) }
-            }
-
-            if (onSavedTab && saved.size >= SEARCH_FROM) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search memories") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.screen, vertical = Spacing.sm)
-                )
-            }
-
             val fullList = if (onSavedTab) saved else toReview
             val query = searchQuery.trim()
             val shown = if (!onSavedTab || query.isEmpty() || saved.size < SEARCH_FROM) fullList
             else fullList.filter { it.content.contains(query, ignoreCase = true) }
+            val column = Modifier
+                .widthIn(max = Sizes.contentMax)
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.screen)
 
-            if (uiState.isLoading && fullList.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = uiState.isLoading,
-                    onRefresh = { viewModel.loadMemories() },
-                    modifier = Modifier.fillMaxSize()
+            // One list scrolls everything, so landscape and the open keyboard leave room for
+            // memories; the tabs stay pinned at the top.
+            PullToRefreshBox(
+                isRefreshing = uiState.isLoading && (saved.isNotEmpty() || toReview.isNotEmpty()),
+                onRefresh = { viewModel.loadMemories() },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(bottom = Spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                 ) {
-                    if (shown.isEmpty()) {
-                        val isError = uiState.errorMessage != null && fullList.isEmpty()
-                        val isSearch = onSavedTab && fullList.isNotEmpty()
-                        RaghviEmptyState(
-                            icon = if (isError) Icons.Default.CloudOff else Icons.Default.Psychology,
-                            title = when {
-                                isError -> "Can't load your memories"
-                                isSearch -> "Nothing matches \"$query\""
-                                onSavedTab -> "No memories yet"
-                                else -> "Nothing to review"
+                    item(key = "composer") {
+                        // Teach Raghvi something: one line, like the chat box.
+                        OutlinedTextField(
+                            value = newMemoryText,
+                            onValueChange = { newMemoryText = it },
+                            placeholder = { Text("Tell Raghvi something to remember") },
+                            supportingText = { Text("e.g. \"Didi ka birthday 15 November ko hai\"") },
+                            trailingIcon = {
+                                if (uiState.isSaving) {
+                                    CircularProgressIndicator(modifier = Modifier.size(Sizes.iconMd), strokeWidth = Spacing.xxs)
+                                } else {
+                                    IconButton(onClick = ::save, enabled = newMemoryText.isNotBlank()) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Remember this",
+                                            tint = if (newMemoryText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+                                }
                             },
-                            subtitle = when {
-                                isError -> "Check your connection and pull down to try again."
-                                isSearch -> "Try another word."
-                                onSavedTab -> "Raghvi picks up lasting things as you chat, like birthdays and what you like. You can also add one above."
-                                else -> "When Raghvi hears something private, it asks here before keeping it."
-                            },
-                            actionLabel = if (isError) "Try again" else null,
-                            onAction = if (isError) ({ viewModel.loadMemories() }) else null
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { if (newMemoryText.isNotBlank()) save() }),
+                            maxLines = 3,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = column.padding(top = Spacing.sm)
                         )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = Spacing.screen, vertical = Spacing.md),
-                            verticalArrangement = Arrangement.spacedBy(Spacing.sm)
-                        ) {
-                            items(shown, key = { it.id }) { memory ->
+                    }
+                    stickyHeader(key = "tabs") {
+                        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                            Box(contentAlignment = Alignment.Center) {
+                                RaghviTabs(
+                                    labels = listOf("Saved", "To review"),
+                                    selected = uiState.selectedTab,
+                                    onSelect = viewModel::selectTab,
+                                    modifier = Modifier
+                                        .widthIn(max = Sizes.contentMax)
+                                        .fillMaxWidth(),
+                                    badge = { index -> MemoryCountBadge(if (index == 0) saved.size else toReview.size, highlight = index == 1) }
+                                )
+                            }
+                        }
+                    }
+                    if (onSavedTab && saved.size >= SEARCH_FROM) {
+                        item(key = "search") {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search memories") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotBlank()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = MaterialTheme.shapes.large,
+                                modifier = column
+                            )
+                        }
+                    }
+                    when {
+                        uiState.isLoading && fullList.isEmpty() -> item(key = "loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = Spacing.xxxl),
+                                contentAlignment = Alignment.Center
+                            ) { CircularProgressIndicator() }
+                        }
+                        shown.isEmpty() -> item(key = "empty") {
+                            val isError = uiState.errorMessage != null && fullList.isEmpty()
+                            val isSearch = onSavedTab && fullList.isNotEmpty()
+                            RaghviEmptyState(
+                                icon = if (isError) Icons.Default.CloudOff else Icons.Default.Psychology,
+                                title = when {
+                                    isError -> "Can't load your memories"
+                                    isSearch -> "Nothing matches \"$query\""
+                                    onSavedTab -> "No memories yet"
+                                    else -> "Nothing to review"
+                                },
+                                subtitle = when {
+                                    isError -> "Check your connection and pull down to try again."
+                                    isSearch -> "Try another word."
+                                    onSavedTab -> "Raghvi picks up lasting things as you chat, like birthdays and what you like. You can also add one above."
+                                    else -> "When Raghvi hears something private, it asks here before keeping it."
+                                },
+                                actionLabel = if (isError) "Try again" else null,
+                                onAction = if (isError) ({ viewModel.loadMemories() }) else null,
+                                modifier = Modifier.widthIn(max = Sizes.contentMax),
+                                scrollable = false
+                            )
+                        }
+                        else -> items(shown, key = { it.id }) { memory ->
+                            Box(modifier = column) {
                                 MemoryCard(
                                     memory = memory,
                                     isPending = !onSavedTab,
@@ -303,27 +325,14 @@ fun MemoriesScreen(
 }
 
 @Composable
-private fun MemoryTab(label: String, count: Int, selected: Boolean, highlight: Boolean, onClick: () -> Unit) {
-    Tab(
-        selected = selected,
-        onClick = onClick,
-        text = {
-            BadgedBox(
-                badge = {
-                    if (count > 0) {
-                        Badge(
-                            containerColor = if (highlight) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = if (highlight) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        ) { Text(if (count > 99) "99+" else "$count") }
-                    }
-                }
-            ) {
-                Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            }
-        }
-    )
+private fun MemoryCountBadge(count: Int, highlight: Boolean) {
+    if (count <= 0) return
+    Badge(
+        containerColor = if (highlight) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = if (highlight) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant
+    ) { Text(if (count > 99) "99+" else "$count") }
 }
 
 /** "Saved 20 Dec", with the year only when it isn't this year. */
