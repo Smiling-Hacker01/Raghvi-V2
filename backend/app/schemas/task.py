@@ -1,6 +1,7 @@
 """Pydantic schemas for task operations."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,8 +18,20 @@ class TaskCreateRequest(BaseModel):
     )
     description: str | None = Field(None, max_length=2000, description="Detailed task description")
     priority: str = Field("medium", description="Task priority: low, medium, high, urgent")
-    due_date: datetime | None = Field(None, description="Due date (ISO 8601)")
+    due_date: datetime | None = Field(
+        None,
+        description="Deadline (ISO 8601). Left out: today for a task, a week for a goal; "
+        "habits have none.",
+    )
     tags: str | None = Field(None, description="Comma-separated tags")
+    kind: Literal["task", "habit", "goal"] = Field(
+        "task", description="task: one day; habit: every day; goal: has a deadline"
+    )
+    remind_time: str | None = Field(
+        None,
+        pattern=r"^([01]\d|2[0-3]):[0-5]\d$",
+        description="Habits: daily reminder time, HH:MM in the user's time",
+    )
 
 
 class TaskResponse(BaseModel):
@@ -35,6 +48,13 @@ class TaskResponse(BaseModel):
     completed_at: str | None
     tags: str | None
     auto_extracted: bool
+    kind: str = "task"
+    failed_at: str | None = None
+    remind_time: str | None = None
+    reschedule_count: int = 0
+    # Habits only: checked off today, and done days in a row.
+    done_today: bool = False
+    streak: int = 0
 
 
 class TaskListResponse(BaseModel):
@@ -45,6 +65,7 @@ class TaskListResponse(BaseModel):
     pending_count: int
     in_progress_count: int
     completed_count: int
+    failed_count: int = 0
 
 
 class TaskUpdateRequest(BaseModel):
@@ -65,4 +86,5 @@ class TaskStatsResponse(BaseModel):
     pending: int
     in_progress: int
     completed: int
+    failed: int = 0
     overdue: int

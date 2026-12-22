@@ -8,7 +8,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.reminder import Reminder, ReminderType
-from app.models.task import Task, TaskStatus
+from app.models.task import OPEN_STATUSES, Task, TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,8 @@ class ReminderService:
                 and_(
                     ~Reminder.sent,
                     Reminder.reminder_time <= now,
-                    Task.status != TaskStatus.COMPLETED,
+                    # Done, failed or dropped tasks don't ring.
+                    Task.status.in_(OPEN_STATUSES),
                     Task.deleted_at.is_(None),
                 )
             )

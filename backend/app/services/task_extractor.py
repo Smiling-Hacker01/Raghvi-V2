@@ -125,6 +125,16 @@ Examples:
   date = that Friday, time = "5 pm"
 - "Shaam ko doodh bhi lana hai" -> task "Doodh lana", time = "evening" is not a clock
   time, so time = null, date = today
+- "Roz subah padhai karni hai" -> habit "Padhai karna"
+- "Is mahine Python seekhna hai" -> goal "Python seekhna", date = the month's last day
+
+KIND of each task:
+- task: a one-off thing done in one go on one day (bill, call, buy, submit). No day said
+  -> it is for today (date = null).
+- habit: something to do every day (roz, daily, har din, every morning). date = null;
+  time = its daily time if said.
+- goal: bigger work over days or weeks (learn, finish a project, prepare for an exam).
+  date = its deadline if said, else null (a deadline is set for them).
 
 FINISHED: only when the user says, in the past tense, that they have ALREADY done
 something on the PENDING list ("maine rent bhar diya", "gym ho gaya", "I paid the
@@ -145,6 +155,7 @@ Return ONLY JSON:
   "tasks": [
     {{
       "title": "short, in the user's own language and words, no day/time words",
+      "kind": "task|habit|goal",
       "priority": "low|medium|high|urgent",
       "date": "YYYY-MM-DD or null (only if they said a day)",
       "time": "like 5 pm / 17:00 / 5 baje, or null (only if they said a clock time)"
@@ -302,8 +313,13 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
     ) -> list[Task]:
         """Create the extracted tasks, skipping any already pending, with a reminder when
         each is due."""
+        from datetime import timedelta
+
+        from app.models.task import TaskKind
+        from app.services.meeting_time import MeetingTimeError, resolve_meeting_time
         from app.services.reminder_service import ReminderService
-        from app.services.task_commands import TaskTimeError, remind_at, resolve_due
+        from app.services.task_commands import MORNING, Due, TaskTimeError, remind_at, resolve_due
+        from app.services.task_lifecycle import GOAL_DEFAULT_DAYS
         from app.services.task_service import TaskService
 
         created_tasks = []
@@ -319,9 +335,20 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                 continue
             pending.add(title_key)
             try:
+                kind = task_data.get("kind")
+                if kind not in (k.value for k in TaskKind):
+                    kind = TaskKind.TASK
                 due = None
                 legacy_due = None
-                if context is not None and (task_data.get("date") or task_data.get("time")):
+                remind_time = None
+                if kind == TaskKind.HABIT:
+                    if task_data.get("time"):
+                        try:
+                            clock = resolve_meeting_time(task_data["time"])
+                            remind_time = f"{clock.hour:02d}:{clock.minute:02d}"
+                        except MeetingTimeError:
+                            logger.info("Extracted habit has an unclear time; saved without one")
+                elif context is not None and (task_data.get("date") or task_data.get("time")):
                     try:
                         due = resolve_due(task_data.get("date"), task_data.get("time"), context.now)
                     except TaskTimeError:
@@ -331,6 +358,11 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                         legacy_due = datetime.fromisoformat(task_data["due_date"])
                     except ValueError:
                         logger.warning(f"Invalid due date format: {task_data['due_date']}")
+                if kind != TaskKind.HABIT and due is None and legacy_due is None and context:
+                    # Every task has a deadline: a one-off is for today, a goal gets a week.
+                    days = GOAL_DEFAULT_DAYS if kind == TaskKind.GOAL else 0
+                    at = datetime.combine(context.now.date() + timedelta(days=days), MORNING)
+                    due = Due(at.replace(tzinfo=context.now.tzinfo), has_time=False)
 
                 priority = task_data.get("priority") or "medium"
                 if priority not in ("low", "medium", "high", "urgent"):
@@ -346,6 +378,8 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                     due_date=due.utc() if due else legacy_due,
                     auto_extracted=True,
                     session=session,
+                    kind=kind,
+                    remind_time=remind_time,
                 )
                 if due is not None and context is not None:
                     await remind_at(task, due, context.now, session)

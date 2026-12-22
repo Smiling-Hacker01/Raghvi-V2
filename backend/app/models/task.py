@@ -4,7 +4,18 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Column, DateTime, Index, String, Text, Uuid
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 
 from app.db.base import Base
 
@@ -15,7 +26,27 @@ class TaskStatus(StrEnum):
     PENDING = "pending"  # Not started
     IN_PROGRESS = "in_progress"  # Started
     COMPLETED = "completed"  # Done
-    ARCHIVED = "archived"  # Inactive
+    FAILED = "failed"  # Its day (or deadline) passed and it wasn't done
+    ARCHIVED = "archived"  # Inactive, or dropped by the user
+
+
+class TaskKind(StrEnum):
+    """How a task lives.
+
+    - TASK: one-off, for one day (today's list by default). Not done by the end of its
+      day, it is FAILED.
+    - HABIT: done every day (gym, padhai). Each day is checked off on its own
+      (HabitCheckin); a day not done is a miss. The habit itself stays open.
+    - GOAL: longer work with a deadline (exam, project). Past the deadline it is overdue
+      until the user extends it, finishes it or gives up on it.
+    """
+
+    TASK = "task"
+    HABIT = "habit"
+    GOAL = "goal"
+
+
+OPEN_STATUSES = (TaskStatus.PENDING, TaskStatus.IN_PROGRESS)
 
 
 class TaskPriority(StrEnum):
@@ -46,6 +77,7 @@ class Task(Base):
 
     # Status & priority
     status = Column(String(20), default=TaskStatus.PENDING, nullable=False)
+    kind = Column(String(20), default=TaskKind.TASK, server_default="task", nullable=False)
     priority = Column(String(20), default=TaskPriority.MEDIUM, nullable=False)
 
     # Dates
@@ -62,6 +94,13 @@ class Task(Base):
     )
     due_date = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
+    failed_at = Column(DateTime, nullable=True)
+    # Habits: the local "HH:MM" of the daily reminder, if the user gave one.
+    remind_time = Column(String(5), nullable=True)
+    # When Raghvi last asked about it after it slipped (so she asks once, not daily).
+    followed_up_at = Column(DateTime, nullable=True)
+    # How often its day or deadline has been moved.
+    reschedule_count = Column(Integer, default=0, server_default="0", nullable=False)
 
     # Metadata
     tags = Column(String(500), nullable=True)  # Comma-separated
@@ -89,3 +128,22 @@ class Task(Base):
     def is_completed(self) -> bool:
         """Task is done."""
         return self.status == TaskStatus.COMPLETED
+
+
+class HabitCheckin(Base):
+    """One day of a habit: done, or missed (written when the day ends without it)."""
+
+    __tablename__ = "habit_checkins"
+
+    id = Column(Uuid, primary_key=True, default=uuid4)
+    task_id = Column(Uuid, nullable=False, index=True)
+    user_id = Column(String(36), nullable=False, index=True)
+    day = Column(Date, nullable=False)  # in the user's own timezone
+    done = Column(Boolean, nullable=False)
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+    __table_args__ = (UniqueConstraint("task_id", "day", name="uq_habit_checkin_day"),)

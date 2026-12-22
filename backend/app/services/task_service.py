@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.task import Task, TaskPriority, TaskStatus
+from app.models.task import OPEN_STATUSES, Task, TaskKind, TaskPriority, TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,8 @@ class TaskService:
         tags: str | None = None,
         auto_extracted: bool = False,
         session: AsyncSession = None,
+        kind: str = TaskKind.TASK,
+        remind_time: str | None = None,
     ) -> Task:
         """Create a new task.
 
@@ -50,6 +52,8 @@ class TaskService:
 
         if priority not in [p.value for p in TaskPriority]:
             raise ValueError(f"Invalid priority: {priority}")
+        if kind not in [k.value for k in TaskKind]:
+            raise ValueError(f"Invalid task kind: {kind}")
 
         # Create task
         task = Task(
@@ -60,7 +64,12 @@ class TaskService:
             due_date=due_date,
             tags=tags,
             auto_extracted=auto_extracted,
+            kind=kind,
+            # A habit has no single due date: each day is its own deadline.
+            remind_time=remind_time if kind == TaskKind.HABIT else None,
         )
+        if kind == TaskKind.HABIT:
+            task.due_date = None
 
         session.add(task)
         await session.flush()
@@ -158,9 +167,18 @@ class TaskService:
         if description is not None:
             task.description = description
         if status is not None:
+            if status not in [s.value for s in TaskStatus]:
+                raise ValueError(f"Invalid status: {status}")
             task.status = status
+            now = datetime.now(UTC).replace(tzinfo=None)
             if status == TaskStatus.COMPLETED:
-                task.completed_at = datetime.now(UTC).replace(tzinfo=None)
+                task.completed_at = now
+            if status == TaskStatus.FAILED:
+                task.failed_at = task.failed_at or now
+            elif status in OPEN_STATUSES:
+                # Reopened (e.g. a failed task given another day).
+                task.failed_at = None
+                task.completed_at = None
         if priority is not None:
             task.priority = priority
         if due_date is not None:
@@ -182,7 +200,7 @@ class TaskService:
         task_id: str,
         session: AsyncSession = None,
     ) -> Task:
-        """Mark task as completed.
+        """Mark task as completed. A habit is not closed: today is checked off instead.
 
         Args:
             user_id: User's UUID
@@ -192,6 +210,21 @@ class TaskService:
         Returns:
             Updated Task object
         """
+        try:
+            task = await session.scalar(
+                select(Task).where(Task.id == UUID(task_id), Task.user_id == user_id)
+            )
+        except ValueError as e:
+            raise ValueError(f"Invalid task ID: {task_id}") from e
+        if task is not None and task.kind == TaskKind.HABIT:
+            from app.services.calendar_service import timezone_for
+            from app.services.meeting_time import get_timezone
+            from app.services.task_lifecycle import check_off_habit
+
+            today = datetime.now(get_timezone(await timezone_for(user_id, session))).date()
+            await check_off_habit(task, today, session)
+            await session.commit()
+            return task
         return await TaskService.update_task(
             user_id=user_id,
             task_id=task_id,
@@ -286,7 +319,16 @@ class TaskService:
             or 0
         )
 
-        # Overdue tasks (due_date < now and not completed)
+        failed = (
+            await session.scalar(
+                select(func.count(Task.id)).where(
+                    and_(where_clause, Task.status == TaskStatus.FAILED)
+                )
+            )
+            or 0
+        )
+
+        # Overdue: still open and past due (habits have no single due date).
         now = datetime.now(UTC).replace(tzinfo=None)
         overdue = (
             await session.scalar(
@@ -294,7 +336,7 @@ class TaskService:
                     and_(
                         where_clause,
                         Task.due_date < now,
-                        Task.status != TaskStatus.COMPLETED,
+                        Task.status.in_(OPEN_STATUSES),
                     )
                 )
             )
@@ -306,5 +348,6 @@ class TaskService:
             "pending": pending,
             "in_progress": in_progress,
             "completed": completed,
+            "failed": failed,
             "overdue": overdue,
         }

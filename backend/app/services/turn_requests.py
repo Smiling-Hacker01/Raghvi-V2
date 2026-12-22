@@ -178,13 +178,14 @@ async def _from_parsers(message: str, user_id: str, session: AsyncSession) -> Tu
     device = parse_device_command(text)
     if device:
         return TurnRequest("device", device, None, "parsers", memory)
-    # Before WhatsApp: "Sahil ko message karne ka reminder laga do" is a task, not a send.
-    task = parse_task_command(text)
-    if task:
-        return TurnRequest("task", task, None, "parsers", memory)
     calendar = parse_calendar_command(text)
     if calendar:
         return TurnRequest("calendar", calendar, CHECKING_CALENDAR, "parsers", memory)
+    # After the calendar ("reschedule my meeting" is a calendar change), before WhatsApp
+    # ("Sahil ko message karne ka reminder laga do" is a task, not a send).
+    task = parse_task_command(text)
+    if task:
+        return TurnRequest("task", task, None, "parsers", memory)
     whatsapp = parse_whatsapp_command(text)
     if whatsapp:
         return TurnRequest("whatsapp", whatsapp, None, "parsers", memory)
@@ -294,7 +295,7 @@ def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
         return TurnRequest("unsupported", _clean(u.unsupported_what) or "that")
     if action in ("remember", "forget"):
         return TurnRequest("memory", MemoryCommand(action=action, content=_clean(u.memory) or ""))
-    if action in ("add_task", "complete_task", "view_tasks"):
+    if action in ("add_task", "complete_task", "reschedule_task", "drop_task", "view_tasks"):
         from app.services.task_commands import from_form
 
         return TurnRequest("task", from_form(u))
@@ -551,10 +552,22 @@ async def carry_out(
     if memory is not None:
         outcome.memory = await handle_memory_command(user_id, message, session, command=memory)
     if request.kind in ("none", "memory"):
+        outcome.context = await _check_in(user_id, session, timezone)
         return outcome
     outcome.handled = True
     outcome.context, outcome.action = await _carry_out_command(request, user_id, session, timezone)
     return outcome
+
+
+async def _check_in(user_id: str, session: AsyncSession, timezone: str) -> str | None:
+    """Slipped tasks to ask about once, on a plain chat turn; never blocks the reply."""
+    from app.services.task_lifecycle import follow_up_context
+
+    try:
+        return await follow_up_context(user_id, session, timezone)
+    except Exception:
+        logger.exception("Task check-in lookup failed")
+        return None
 
 
 async def _carry_out_command(

@@ -31,6 +31,7 @@ SUBSCRIPTION_JOB_ID = "subscription_expiry"
 BRIEFING_JOB_ID = "daily_briefings"
 EMAIL_SYNC_JOB_ID = "email_sync"
 BACKGROUND_JOBS_JOB_ID = "background_jobs"
+TASK_DAY_JOB_ID = "task_day_close"
 
 _scheduler: AsyncIOScheduler | None = None
 
@@ -147,6 +148,17 @@ async def _daily_briefings_job() -> None:
             logger.error(f"daily_briefings job failed: {type(e).__name__}: {e}")
 
 
+async def _task_day_job() -> None:
+    """Fail one-off tasks whose day ended, write missed habit days, set habit reminders."""
+    from app.services.task_lifecycle import close_days
+
+    async with async_session_maker() as session:
+        try:
+            await close_days(session)
+        except Exception as e:
+            logger.error(f"task_day_close job failed: {type(e).__name__}: {e}")
+
+
 async def _email_sync_job() -> None:
     async with async_session_maker() as session:
         try:
@@ -200,6 +212,15 @@ def start_scheduler() -> AsyncIOScheduler:
         "interval",
         seconds=settings.briefing_sweep_seconds,
         id=BRIEFING_JOB_ID,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        _task_day_job,
+        "interval",
+        seconds=settings.task_day_sweep_seconds,
+        id=TASK_DAY_JOB_ID,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
