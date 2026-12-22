@@ -135,16 +135,7 @@ class MemoryExtractor:
         if not isinstance(facts, list):
             return []
 
-        # Clean and filter
-        cleaned: list[str] = []
-        for fact in facts:
-            if not isinstance(fact, str):
-                continue
-            fact = fact.strip()
-            if len(fact) >= 3:  # Discard empty / single-char noise
-                cleaned.append(fact)
-
-        return cleaned
+        return cls.clean_facts(facts)
 
     @classmethod
     async def extract_and_save_memories(
@@ -166,7 +157,20 @@ class MemoryExtractor:
         Returns:
             List of newly created Memory instances.
         """
-        candidate_facts = await cls.extract_facts(message)
+        return await cls.save_facts(user_id, await cls.extract_facts(message), session)
+
+    @classmethod
+    def clean_facts(cls, facts: object) -> list[str]:
+        """The usable fact strings in what the model returned."""
+        if not isinstance(facts, list):
+            return []
+        return [f.strip() for f in facts if isinstance(f, str) and len(f.strip()) >= 3]
+
+    @classmethod
+    async def save_facts(
+        cls, user_id: str, candidate_facts: list[str], session: AsyncSession
+    ) -> list[Memory]:
+        """Store the facts not already remembered (exact match, any case)."""
         if not candidate_facts:
             return []
 

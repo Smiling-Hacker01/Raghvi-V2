@@ -32,10 +32,43 @@ async def _handle_extract_tasks(payload: dict[str, Any], session: AsyncSession) 
     await TaskExtractor.process_message(payload["user_id"], payload["message"], session)
 
 
+async def _handle_extract_turn(payload: dict[str, Any], session: AsyncSession) -> None:
+    """Memories and tasks from one message, in one model call (see enqueue_extraction)."""
+    from app.services.memory.extractor import MemoryExtractor
+    from app.services.task_extractor import TaskExtractor
+
+    user_id, message = payload["user_id"], payload["message"]
+    if payload.get("tasks", True):
+        await TaskExtractor.process_message(
+            user_id, message, session, with_facts=payload.get("facts", True)
+        )
+    elif payload.get("facts", True):
+        await MemoryExtractor.extract_and_save_memories(
+            user_id=user_id, message=message, session=session
+        )
+
+
+# extract_memories / extract_tasks: jobs queued before they were merged into extract_turn.
 HANDLERS: dict[str, Handler] = {
     "extract_memories": _handle_extract_memories,
     "extract_tasks": _handle_extract_tasks,
+    "extract_turn": _handle_extract_turn,
 }
+
+
+async def enqueue_extraction(
+    session: AsyncSession, user_id: str, message: str, facts: bool, tasks: bool
+) -> None:
+    """Queue what is still to be learnt from a chat message, as one job. ``facts`` is off
+    when an explicit remember/forget was just carried out; ``tasks`` is off when Raghvi
+    already acted on the request. The caller commits."""
+    if not (facts or tasks):
+        return
+    await JobQueue.enqueue(
+        session,
+        "extract_turn",
+        {"user_id": str(user_id), "message": message, "facts": facts, "tasks": tasks},
+    )
 
 
 class JobQueue:

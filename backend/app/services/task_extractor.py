@@ -12,6 +12,7 @@ nothing is added twice, and only real tasks are ticked off).
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -40,6 +41,57 @@ class ExtractionContext:
 class Extraction:
     tasks: list[dict] = field(default_factory=list)
     completed: list[str] = field(default_factory=list)  # exact pending titles
+    facts: list[str] = field(default_factory=list)  # personal facts, to remember
+
+
+# Messages with nothing to save in them; no model call is made for these.
+_SMALL_TALK = {
+    "hi",
+    "hii",
+    "hello",
+    "hey",
+    "ok",
+    "okay",
+    "okk",
+    "acha",
+    "accha",
+    "achha",
+    "haan",
+    "han",
+    "hn",
+    "hmm",
+    "hmmm",
+    "thanks",
+    "thank you",
+    "thanku",
+    "ji",
+    "bye",
+    "nahi",
+    "na",
+    "yes",
+    "no",
+    "theek hai",
+    "thik hai",
+    "good",
+    "nice",
+    "cool",
+    "great",
+    "done",
+}
+# Shorter than this, a message can still hold a fact ("I'm vegan") but not a task.
+MIN_TASK_LENGTH = 10
+
+_FACTS_RULES = """
+FACTS: also list explicit facts the user states about THEMSELVES or the people in their
+life, in the latest message: where they live, work or study, family and friends (names,
+relations, birthdays), pets, likes, diet, skills, health, life events. Each at most 10
+words, third person, present tense, in English: "Lives in Pune", "Works at Flipkart",
+"Sister's name is Asha", "Sister Asha's birthday is 5 March", "Is vegetarian" ("Pune
+shift ho gaya" -> "Lives in Pune"). Only lasting facts: never today's mood or feelings
+("aaj mood off hai"), never guesses, never tasks or plans (those go in "tasks"). None -> [].
+"""
+_FACTS_JSON = """,
+  "facts": ["Lives in Pune"]"""
 
 
 class TaskExtractor:
@@ -98,10 +150,10 @@ Return ONLY JSON:
       "time": "like 5 pm / 17:00 / 5 baje, or null (only if they said a clock time)"
     }}
   ],
-  "completed": ["exact pending title"]
+  "completed": ["exact pending title"]{facts_json}
 }}
 Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kabhi bhi"/
-"when I have time", otherwise medium."""
+"when I have time", otherwise medium.{facts_rules}"""
 
     @staticmethod
     def is_question(message: str) -> bool:
@@ -109,7 +161,9 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         return message.strip().rstrip(".!। ").endswith("?")
 
     @staticmethod
-    def build_prompt(user_message: str, context: ExtractionContext) -> str:
+    def build_prompt(
+        user_message: str, context: ExtractionContext, with_facts: bool = False
+    ) -> str:
         pending = "\n".join(f"- {t.title}" for t in context.pending[:PENDING_SHOWN]) or "(empty)"
         turns = []
         for turn in context.conversation[-6:]:
@@ -123,6 +177,8 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
             pending=pending,
             conversation="\n".join(turns) or "(none)",
             user_message=user_message.replace('"', "'"),
+            facts_rules=_FACTS_RULES if with_facts else "",
+            facts_json=_FACTS_JSON if with_facts else "",
         )
 
     @staticmethod
@@ -143,17 +199,30 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         )
 
     @staticmethod
-    async def extract(user_message: str, context: ExtractionContext) -> Extraction:
-        """Tasks and finished tasks in ``user_message``. Empty when there are none, or when
-        the model fails (logged; nothing is invented)."""
-        if not user_message or len(user_message) < 10 or TaskExtractor.is_question(user_message):
+    def is_small_talk(message: str) -> bool:
+        words = " ".join(message.casefold().split()).strip(" .!?,।")
+        return len(words) < 4 or words in _SMALL_TALK
+
+    @staticmethod
+    async def extract(
+        user_message: str, context: ExtractionContext, with_facts: bool = False
+    ) -> Extraction:
+        """Tasks and finished tasks in ``user_message`` (and, ``with_facts``, personal facts
+        too, in the same model call). Empty when there are none, or when the model fails
+        (logged; nothing is invented)."""
+        message = (user_message or "").strip()
+        if not message or TaskExtractor.is_small_talk(message):
+            return Extraction()
+        # A question or a very short line is no task, but may still say something about
+        # the user ("I live in Pune, any good cafes?").
+        tasks_possible = len(message) >= MIN_TASK_LENGTH and not TaskExtractor.is_question(message)
+        if not tasks_possible and not with_facts:
             return Extraction()
         try:
             client = AIClient()
+            prompt = TaskExtractor.build_prompt(message, context, with_facts)
             response, _, _ = await client.send_message(
-                messages=[
-                    {"role": "user", "content": TaskExtractor.build_prompt(user_message, context)}
-                ],
+                messages=[{"role": "user", "content": prompt}],
                 system_prompt="You are a task extraction system. Return only valid JSON.",
             )
             data = json.loads(_json_part(response))
@@ -165,10 +234,15 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
             return Extraction()
         if not isinstance(data, dict):
             return Extraction()
-        tasks = [t for t in data.get("tasks") or [] if isinstance(t, dict)]
-        completed = [c for c in data.get("completed") or [] if isinstance(c, str)]
-        logger.info(f"Extracted {len(tasks)} tasks, {len(completed)} finished")
-        return Extraction(tasks=tasks, completed=completed)
+        from app.services.memory.extractor import MemoryExtractor
+
+        tasks, completed = [], []
+        if tasks_possible:
+            tasks = [t for t in data.get("tasks") or [] if isinstance(t, dict)]
+            completed = [c for c in data.get("completed") or [] if isinstance(c, str)]
+        facts = MemoryExtractor.clean_facts(data.get("facts")) if with_facts else []
+        logger.info(f"Extracted {len(tasks)} tasks, {len(completed)} finished, {len(facts)} facts")
+        return Extraction(tasks=tasks, completed=completed, facts=facts)
 
     @staticmethod
     async def extract_tasks(
@@ -183,14 +257,22 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         return (await TaskExtractor.extract(user_message, context)).tasks
 
     @staticmethod
-    async def process_message(user_id: str, message: str, session: AsyncSession) -> list[Task]:
-        """Add the tasks ``message`` mentions and tick off the ones it says are done."""
+    async def process_message(
+        user_id: str, message: str, session: AsyncSession, with_facts: bool = False
+    ) -> list[Task]:
+        """Add the tasks ``message`` mentions and tick off the ones it says are done; with
+        ``with_facts``, also remember what it says about the user. One model call."""
+        from app.services.memory.extractor import MemoryExtractor
+
         context = await TaskExtractor.context_for(user_id, session)
-        found = await TaskExtractor.extract(message, context)
+        found = await TaskExtractor.extract(message, context, with_facts)
         created = await TaskExtractor.create_tasks_from_extraction(
             user_id=user_id, extracted_tasks=found.tasks, session=session, context=context
         )
         await TaskExtractor.complete_from_extraction(user_id, found.completed, context, session)
+        if found.facts:
+            await MemoryExtractor.save_facts(user_id, found.facts, session)
+            await session.commit()
         return created
 
     @staticmethod
@@ -254,6 +336,8 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                 if priority not in ("low", "medium", "high", "urgent"):
                     priority = "medium"
                 title = " ".join(str(task_data["title"]).split())
+                # "Flat dhoondhna hai" -> "Flat dhoondhna": the list holds the thing to do.
+                title = re.sub(r"\s+(?:hai|hain|he)$", "", title, flags=re.IGNORECASE)
                 task = await TaskService.create_task(
                     user_id=user_id,
                     title=title[:1].upper() + title[1:],

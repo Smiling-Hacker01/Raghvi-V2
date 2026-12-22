@@ -262,7 +262,11 @@ def live_stubs(monkeypatch):
     real_enqueue = JobQueue.enqueue
 
     async def _recording_enqueue(session, job_type, payload, max_attempts=3):
-        enqueued.append(job_type)
+        if job_type == "extract_turn":
+            # One job per message; what it will look for is in its flags.
+            enqueued.append(f"extract_turn facts={payload['facts']} tasks={payload['tasks']}")
+        else:
+            enqueued.append(job_type)
         return await real_enqueue(session, job_type, payload, max_attempts)
 
     monkeypatch.setattr(JobQueue, "enqueue", staticmethod(_recording_enqueue))
@@ -283,7 +287,7 @@ async def test_live_voice_saves_explicit_memory(
     memories = (await client.get("/memories", headers=auth_headers)).json()["memories"]
     assert [m["content"] for m in memories] == ["You prefer meetings after 4 PM"]
     # Already handled: it must not be extracted again in other words.
-    assert live_stubs == ["extract_tasks"]
+    assert live_stubs == ["extract_turn facts=False tasks=True"]
 
 
 async def test_live_voice_now_queues_memory_extraction(
@@ -296,5 +300,5 @@ async def test_live_voice_now_queues_memory_extraction(
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    assert live_stubs == ["extract_memories", "extract_tasks"]
+    assert live_stubs == ["extract_turn facts=True tasks=True"]
     assert "[MEMORY STATUS:" not in (_StubGemini.last_system_prompt or "")
