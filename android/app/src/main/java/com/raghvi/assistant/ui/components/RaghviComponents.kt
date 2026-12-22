@@ -241,7 +241,8 @@ fun RaghviTopBar(
 
 /**
  * Tabs that fit any screen: fixed and equal on a normal phone, scrollable when the screen
- * is narrow or the user's font is large, so no label is ever cut off.
+ * is narrow or the user's font is large, so no label is ever cut off. [badge] (a count)
+ * sits beside the label, never on top of it.
  */
 @Composable
 fun RaghviTabs(
@@ -259,17 +260,23 @@ fun RaghviTabs(
             androidx.compose.material3.Tab(
                 selected = selected == index,
                 onClick = { onSelect(index) },
-                text = {
-                    androidx.compose.material3.BadgedBox(badge = { badge(index) }) {
-                        Text(
-                            label,
-                            maxLines = 1,
-                            fontWeight = if (selected == index) androidx.compose.ui.text.font.FontWeight.SemiBold
-                            else androidx.compose.ui.text.font.FontWeight.Normal
-                        )
-                    }
+                modifier = Modifier.heightIn(min = Sizes.touchTarget)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.md)
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        fontWeight = if (selected == index) androidx.compose.ui.text.font.FontWeight.SemiBold
+                        else androidx.compose.ui.text.font.FontWeight.Normal
+                    )
+                    badge(index)
                 }
-            )
+            }
         }
     }
     if (roomy) {
