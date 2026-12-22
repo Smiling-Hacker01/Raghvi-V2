@@ -1,54 +1,53 @@
 package com.raghvi.assistant.ui.memories
 
-import com.raghvi.assistant.ui.theme.Sizes
-import com.raghvi.assistant.ui.theme.Spacing
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,14 +56,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raghvi.assistant.network.MemoryItem
+import com.raghvi.assistant.ui.components.RaghviBottomBar
 import com.raghvi.assistant.ui.components.RaghviEmptyState
+import com.raghvi.assistant.ui.components.RaghviTopBar
+import com.raghvi.assistant.ui.components.StatusBanner
+import com.raghvi.assistant.ui.theme.Sizes
+import com.raghvi.assistant.ui.theme.Spacing
+import com.raghvi.assistant.ui.today.dueDate
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Search shows once there is enough to search through. */
+private const val SEARCH_FROM = 4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,56 +85,44 @@ fun MemoriesScreen(
     viewModel: MemoriesViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    // Load whenever the screen comes into view, so things learned in chat show up.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.loadMemories() }
 
     var newMemoryText by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
-
-    // Dialog states for CRUD
     var editingMemory by remember { mutableStateOf<MemoryItem?>(null) }
     var memoryToDelete by remember { mutableStateOf<MemoryItem?>(null) }
 
+    val saved = uiState.approvedMemories
+    val toReview = uiState.pendingMemories
+    val onSavedTab = uiState.selectedTab == 0
+
+    fun save() {
+        val text = newMemoryText
+        viewModel.createMemory(text) { newMemoryText = "" }
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Psychology,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(Sizes.iconLg)
-                        )
-                        Spacer(modifier = Modifier.width(Spacing.sm))
-                        Text("Memory & Knowledge", fontWeight = FontWeight.Bold)
-                    }
+            RaghviTopBar(
+                title = "Memories",
+                subtitle = when {
+                    uiState.isLoading && saved.isEmpty() && toReview.isEmpty() -> "Loading…"
+                    saved.isEmpty() -> "What Raghvi knows about you"
+                    else -> listOfNotNull(
+                        "Remembers ${saved.size} ${if (saved.size == 1) "thing" else "things"}",
+                        if (toReview.isNotEmpty()) "${toReview.size} to review" else null
+                    ).joinToString(" · ")
                 },
-                navigationIcon = {
-                    // As a tab it is a top-level place: the tab bar, not a back arrow, leaves it.
-                    if (onNavigateToTab == null) {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back"
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    TextButton(onClick = { viewModel.loadMemories() }) {
-                        Text("Refresh")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                // As a tab it is a top-level place: the tab bar, not a back arrow, leaves it.
+                onBack = if (onNavigateToTab == null) onNavigateBack else null,
+                refreshing = uiState.isLoading,
+                onRefresh = { viewModel.loadMemories() }
             )
         },
         bottomBar = {
             if (onNavigateToTab != null) {
-                com.raghvi.assistant.ui.components.RaghviBottomBar(
-                    currentDestination = "memories",
-                    onNavigate = onNavigateToTab
-                )
+                RaghviBottomBar(currentDestination = "memories", onNavigate = onNavigateToTab)
             }
         }
     ) { paddingValues ->
@@ -132,115 +131,53 @@ fun MemoriesScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Error banner
-            if (uiState.errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            uiState.errorMessage ?: "",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { viewModel.dismissError() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                    }
-                }
+            uiState.errorMessage?.let {
+                StatusBanner(message = it, onDismiss = viewModel::dismissError)
             }
 
-            // Quick Add Memory Card
-            Card(
+            // Teach Raghvi something: one line, like the chat box.
+            OutlinedTextField(
+                value = newMemoryText,
+                onValueChange = { newMemoryText = it },
+                placeholder = { Text("Tell Raghvi something to remember") },
+                supportingText = { Text("e.g. \"Didi ka birthday 15 November ko hai\"") },
+                trailingIcon = {
+                    if (uiState.isSaving) {
+                        CircularProgressIndicator(modifier = Modifier.size(Sizes.iconMd), strokeWidth = Spacing.xxs)
+                    } else {
+                        IconButton(onClick = ::save, enabled = newMemoryText.isNotBlank()) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Remember this",
+                                tint = if (newMemoryText.isNotBlank()) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { if (newMemoryText.isNotBlank()) save() }),
+                maxLines = 3,
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                border = BorderStroke(Sizes.hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(Spacing.lg)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(Sizes.iconMd)
-                        )
-                        Spacer(modifier = Modifier.width(Spacing.sm))
-                        Text(
-                            "Teach Raghvi a Memory or Preference",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(Spacing.sm))
-                    OutlinedTextField(
-                        value = newMemoryText,
-                        onValueChange = { newMemoryText = it },
-                        placeholder = { Text("e.g., My sister's birthday is on November 15, or I like tea without sugar.") },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 3
-                    )
-                    Spacer(modifier = Modifier.height(Spacing.sm))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Button(
-                            onClick = {
-                                val text = newMemoryText
-                                newMemoryText = ""
-                                viewModel.createMemory(text)
-                            },
-                            enabled = newMemoryText.isNotBlank(),
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text("Remember")
-                        }
-                    }
-                }
-            }
+                    .padding(horizontal = Spacing.screen, vertical = Spacing.sm)
+            )
 
-            // Tabs for Approved vs Pending Review
             TabRow(selectedTabIndex = uiState.selectedTab) {
-                Tab(
-                    selected = uiState.selectedTab == 0,
-                    onClick = { viewModel.selectTab(0) },
-                    text = {
-                        Text(
-                            "Saved Knowledge (${uiState.approvedMemories.size})",
-                            fontWeight = if (uiState.selectedTab == 0) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
-                Tab(
-                    selected = uiState.selectedTab == 1,
-                    onClick = { viewModel.selectTab(1) },
-                    text = {
-                        Text(
-                            "Pending Review (${uiState.pendingMemories.size})",
-                            fontWeight = if (uiState.selectedTab == 1) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                )
+                MemoryTab("Saved", saved.size, onSavedTab, highlight = false) { viewModel.selectTab(0) }
+                MemoryTab("To review", toReview.size, !onSavedTab, highlight = true) { viewModel.selectTab(1) }
             }
 
-            // Search Bar for Saved Memories
-            if (uiState.selectedTab == 0 && uiState.approvedMemories.isNotEmpty()) {
+            if (onSavedTab && saved.size >= SEARCH_FROM) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search memories...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                    placeholder = { Text("Search memories") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
                             IconButton(onClick = { searchQuery = "" }) {
@@ -248,19 +185,18 @@ fun MemoriesScreen(
                             }
                         }
                     },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium
+                        .padding(horizontal = Spacing.screen, vertical = Spacing.sm)
                 )
             }
 
-            // Memory Content List
-            val fullList = if (uiState.selectedTab == 0) uiState.approvedMemories else uiState.pendingMemories
-            val filteredList = if (searchQuery.isBlank() || uiState.selectedTab != 0) fullList else {
-                fullList.filter { it.content.contains(searchQuery, ignoreCase = true) }
-            }
+            val fullList = if (onSavedTab) saved else toReview
+            val query = searchQuery.trim()
+            val shown = if (!onSavedTab || query.isEmpty() || saved.size < SEARCH_FROM) fullList
+            else fullList.filter { it.content.contains(query, ignoreCase = true) }
 
             if (uiState.isLoading && fullList.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -272,37 +208,36 @@ fun MemoriesScreen(
                     onRefresh = { viewModel.loadMemories() },
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (filteredList.isEmpty()) {
+                    if (shown.isEmpty()) {
                         val isError = uiState.errorMessage != null && fullList.isEmpty()
-                        val isSearch = uiState.selectedTab == 0 && searchQuery.isNotBlank()
+                        val isSearch = onSavedTab && fullList.isNotEmpty()
                         RaghviEmptyState(
                             icon = if (isError) Icons.Default.CloudOff else Icons.Default.Psychology,
                             title = when {
                                 isError -> "Can't load your memories"
-                                isSearch -> "No matches found"
-                                uiState.selectedTab == 0 -> "No memories yet"
+                                isSearch -> "Nothing matches \"$query\""
+                                onSavedTab -> "No memories yet"
                                 else -> "Nothing to review"
                             },
                             subtitle = when {
                                 isError -> "Check your connection and pull down to try again."
-                                isSearch -> "Try a different search."
-                                uiState.selectedTab == 0 -> "Raghvi remembers important things as you chat — or add one above."
-                                else -> "When Raghvi spots something personal, it'll appear here for your approval."
+                                isSearch -> "Try another word."
+                                onSavedTab -> "Raghvi picks up lasting things as you chat, like birthdays and what you like. You can also add one above."
+                                else -> "When Raghvi hears something private, it asks here before keeping it."
                             },
                             actionLabel = if (isError) "Try again" else null,
                             onAction = if (isError) ({ viewModel.loadMemories() }) else null
                         )
                     } else {
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = Spacing.screen, vertical = Spacing.md),
                             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
-                            items(filteredList, key = { it.id }) { memory ->
+                            items(shown, key = { it.id }) { memory ->
                                 MemoryCard(
                                     memory = memory,
-                                    isPending = uiState.selectedTab == 1,
+                                    isPending = !onSavedTab,
                                     onApprove = { viewModel.approveMemory(memory.id) },
                                     onReject = { viewModel.rejectMemory(memory.id) },
                                     onEdit = { editingMemory = memory },
@@ -316,32 +251,19 @@ fun MemoriesScreen(
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Edit Memory Dialog (Update)
-    // -------------------------------------------------------------------------
-    if (editingMemory != null) {
-        val memory = editingMemory!!
-        var editContent by remember { mutableStateOf(memory.content) }
-
+    editingMemory?.let { memory ->
+        var editContent by remember(memory.id) { mutableStateOf(memory.content) }
+        val changed = editContent.isNotBlank() && editContent.trim() != memory.content.trim()
         AlertDialog(
             onDismissRequest = { editingMemory = null },
-            title = { Text("Edit Memory", fontWeight = FontWeight.Bold) },
+            title = { Text("Edit memory") },
             text = {
-                Column {
-                    Text(
-                        "Refine or correct the exact information Raghvi remembers about you.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(Spacing.sm))
-                    OutlinedTextField(
-                        value = editContent,
-                        onValueChange = { editContent = it },
-                        label = { Text("Memory Content") },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 4
-                    )
-                }
+                OutlinedTextField(
+                    value = editContent,
+                    onValueChange = { editContent = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 5
+                )
             },
             confirmButton = {
                 Button(
@@ -349,28 +271,21 @@ fun MemoriesScreen(
                         viewModel.updateMemory(memory.id, editContent)
                         editingMemory = null
                     },
-                    enabled = editContent.isNotBlank()
-                ) {
-                    Text("Save Changes")
-                }
+                    enabled = changed
+                ) { Text("Save") }
             },
             dismissButton = {
-                OutlinedButton(onClick = { editingMemory = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { editingMemory = null }) { Text("Cancel") }
             }
         )
     }
 
-    // -------------------------------------------------------------------------
-    // Delete Memory Confirmation Dialog (Delete)
-    // -------------------------------------------------------------------------
-    if (memoryToDelete != null) {
-        val memory = memoryToDelete!!
+    memoryToDelete?.let { memory ->
+        val preview = memory.content.trim().let { if (it.length > 120) it.take(120).trimEnd() + "…" else it }
         AlertDialog(
             onDismissRequest = { memoryToDelete = null },
-            title = { Text("Delete Memory?") },
-            text = { Text("Are you sure you want Raghvi to forget this memory? '${memory.content.take(60)}...'") },
+            title = { Text("Forget this?") },
+            text = { Text("Raghvi will no longer remember:\n\n\u201C$preview\u201D") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -378,16 +293,48 @@ fun MemoriesScreen(
                         memoryToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Forget Memory")
-                }
+                ) { Text("Forget") }
             },
             dismissButton = {
-                OutlinedButton(onClick = { memoryToDelete = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { memoryToDelete = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun MemoryTab(label: String, count: Int, selected: Boolean, highlight: Boolean, onClick: () -> Unit) {
+    Tab(
+        selected = selected,
+        onClick = onClick,
+        text = {
+            BadgedBox(
+                badge = {
+                    if (count > 0) {
+                        Badge(
+                            containerColor = if (highlight) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (highlight) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        ) { Text(if (count > 99) "99+" else "$count") }
+                    }
+                }
+            ) {
+                Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    )
+}
+
+/** "Saved 20 Dec", with the year only when it isn't this year. */
+internal fun savedOn(createdAt: String, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate = LocalDate.now(zone)): String? {
+    val day = dueDate(createdAt, zone) ?: return null
+    val month = day.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+    val year = if (day.year != today.year) " ${day.year}" else ""
+    return when (day) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> "${day.dayOfMonth} $month$year"
     }
 }
 
@@ -400,99 +347,95 @@ fun MemoryCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(Sizes.hairline, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(Sizes.hairline, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(Spacing.lg)) {
-            Text(
-                text = memory.content,
-                style = MaterialTheme.typography.bodyLarge,
-                lineHeight = 22.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(Spacing.md))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Badge info
-                if (memory.is_sensitive) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xxs)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(Sizes.iconXs)
-                            )
-                            Spacer(modifier = Modifier.width(Spacing.xs))
-                            Text(
-                                "Sensitive",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
+        Row(
+            modifier = Modifier.padding(start = Spacing.card, top = Spacing.md, bottom = Spacing.md, end = Spacing.xs),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(top = Spacing.xs)) {
+                Text(
+                    memory.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = Spacing.sm)
+                ) {
+                    if (memory.is_sensitive) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(Sizes.iconXs)
+                        )
+                        Spacer(Modifier.width(Spacing.xs))
+                        Text(
+                            "Private",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            " · ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                } else {
                     Text(
-                        memory.created_at.take(10),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
+                        listOfNotNull(
+                            if (isPending) "Heard in chat" else "Saved",
+                            savedOn(memory.created_at)
+                        ).joinToString(" "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                // Actions
                 if (isPending) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        OutlinedButton(
-                            onClick = onReject,
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text("Reject", color = MaterialTheme.colorScheme.error)
-                        }
-                        Button(
-                            onClick = onApprove,
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text("Approve")
-                        }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        modifier = Modifier.padding(top = Spacing.sm)
+                    ) {
+                        FilledTonalButton(onClick = onApprove) { Text("Keep") }
+                        TextButton(onClick = onReject) { Text("Don't keep") }
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onEdit) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit Memory",
-                                modifier = Modifier.size(Sizes.iconMd),
-                                tint = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Delete Memory",
-                                modifier = Modifier.size(Sizes.iconMd),
-                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-                            )
-                        }
+                }
+            }
+            if (!isPending) {
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "More options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Edit") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Forget", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
+                            }
+                        )
                     }
                 }
             }
