@@ -363,6 +363,12 @@ data class CheckoutSessionResponse(
 )
 
 @Serializable
+data class BriefingChatResponse(val message: BriefingChatMessage? = null)
+
+@Serializable
+data class BriefingChatMessage(val id: String, val role: String, val content: String, val created_at: String)
+
+@Serializable
 data class ConfirmCheckoutRequest(val session_id: String)
 
 @Serializable
@@ -528,6 +534,10 @@ interface RaghviApiService {
 
     @PATCH("/briefings/preferences")
     suspend fun updateBriefingPreferences(@Body prefs: BriefingPreferences): BriefingPreferences
+
+    /** Raghvi adds today's briefing to the chat, once a day; message is null otherwise. */
+    @POST("/briefings/chat")
+    suspend fun postBriefingToChat(): BriefingChatResponse
 
     // M6 — Safe Actions
     @POST("/actions/propose")

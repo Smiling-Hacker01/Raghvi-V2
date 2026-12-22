@@ -6,6 +6,7 @@ subscriptions. Each job core takes a session so it can be unit-tested directly.
 """
 
 import logging
+from datetime import UTC, datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
@@ -50,21 +51,41 @@ async def run_subscription_expiry(session: AsyncSession) -> int:
     return await SubscriptionService.check_and_expire_subscriptions(session)
 
 
-async def run_daily_briefings(session: AsyncSession) -> int:
-    """Push a morning briefing to each opted-in user outside their quiet hours."""
+async def run_daily_briefings(session: AsyncSession, now: datetime | None = None) -> int:
+    """Push the morning briefing to each user whose morning time (in their own timezone)
+    has come and who hasn't had today's yet. Runs every few minutes, so a briefing the
+    server missed while asleep still goes out, up to a few hours late."""
+    from app.services import briefing_service
+
+    now = now or datetime.now(UTC)
     users = (await session.scalars(select(User))).all()
     sent = 0
     for user in users:
-        briefing = await BriefingService.get_daily_briefing(user, session)
-        if not briefing.opted_in or briefing.is_quiet_hours:
+        prefs = user.preferences or {}
+        local = BriefingService.local_now(user, now)
+        if not briefing_service.is_due(prefs, local):
             continue
-        message = PushMessage(
-            title=briefing.greeting,
-            body=briefing.summary,
-            data={"type": "briefing"},
-        )
-        if await PushService.send_to_user(str(user.id), message, session):
+        # A premium feature (paid or in the free trial), like the in-app briefing.
+        if not await SubscriptionService.has_premium_access(user, session):
+            continue
+        try:
+            briefing = await BriefingService.get_daily_briefing(user, session, now)
+            message = PushMessage(
+                title=briefing.greeting,
+                body=briefing.summary,
+                data={"type": "briefing"},
+            )
+            delivered = await PushService.send_to_user(str(user.id), message, session)
+        except Exception:
+            logger.exception(f"Daily briefing failed for user {user.id}")
+            continue
+        # Once a day either way: the chat shows it too, and a phone with no registered
+        # device would otherwise be retried all morning.
+        await BriefingService.mark(user, "briefing_last_sent", local.date().isoformat(), session)
+        if delivered:
             sent += 1
+        else:
+            logger.info(f"Daily briefing for user {user.id} not delivered by push")
     if sent:
         logger.info(f"Pushed {sent} daily briefing(s)")
     return sent
@@ -176,9 +197,8 @@ def start_scheduler() -> AsyncIOScheduler:
     )
     scheduler.add_job(
         _daily_briefings_job,
-        "cron",
-        hour=8,
-        minute=0,
+        "interval",
+        seconds=settings.briefing_sweep_seconds,
         id=BRIEFING_JOB_ID,
         replace_existing=True,
         max_instances=1,

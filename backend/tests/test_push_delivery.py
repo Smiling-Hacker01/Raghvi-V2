@@ -80,13 +80,17 @@ async def test_register_empty_token_rejected(test_session, user):
         await DeviceService.register(str(user.id), "   ", "android", test_session)
 
 
+# 08:30 in India (the default timezone): just after the default 8:00 morning time.
+MORNING = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
+
+
 async def test_daily_briefings_pushes_to_opted_in_user(test_session, user, fake_push):
     user.preferences = {"briefing_opt_in": True, "quiet_hours_start": 0, "quiet_hours_end": 0}
     test_session.add(user)
     test_session.add(DeviceToken(user_id=str(user.id), token="tok"))
     await test_session.commit()
 
-    sent = await run_daily_briefings(test_session)
+    sent = await run_daily_briefings(test_session, MORNING)
 
     assert sent == 1
     assert len(fake_push.sent) == 1
@@ -99,7 +103,7 @@ async def test_daily_briefings_skips_opted_out_user(test_session, user, fake_pus
     test_session.add(DeviceToken(user_id=str(user.id), token="tok"))
     await test_session.commit()
 
-    assert await run_daily_briefings(test_session) == 0
+    assert await run_daily_briefings(test_session, MORNING) == 0
     assert fake_push.sent == []
 
 

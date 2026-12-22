@@ -65,12 +65,17 @@ async def test_briefing_opt_in_flow(client: httpx.AsyncClient) -> None:
     token = signup.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 2. Check initial briefing (disabled by default per M5 spec)
+    # 2. Briefings are on by default; turning them off is honoured.
     res = await client.get("/briefings/today", headers=headers)
     assert res.status_code == 200
-    data = res.json()
+    assert res.json()["opted_in"] is True
+    off = {"opt_in": False, "quiet_hours_start": 22, "quiet_hours_end": 7, "morning_time": "08:00"}
+    assert (await client.patch("/briefings/preferences", headers=headers, json=off)).json()[
+        "opt_in"
+    ] is False
+    data = (await client.get("/briefings/today", headers=headers)).json()
     assert data["opted_in"] is False
-    assert "disabled" in data["summary"].lower()
+    assert "off" in data["summary"].lower()
 
     # 3. Update preferences to opt in
     pref_res = await client.patch(
