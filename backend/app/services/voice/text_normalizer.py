@@ -15,6 +15,20 @@ _EMOJI_PATTERN = re.compile(
 )
 
 
+# Her name however it is written: "Raghvi" (the app), "Raghavi" (the screen), "Raaghvi",
+# or Devanagari "राघवी"/"रघवी"/"राघवि". Said "Raagh-vee".
+_OWN_NAME = re.compile(
+    r"(?<![\w\u0900-\u097f])(?:[Rr]a+gh+a?vi+|RAGH?A?VI|र[ाअ]?घ[्]?व[ीि])"
+    r"(?![\w\u0900-\u097f])"
+)
+
+
+def say_own_name(text: str, is_hindi: bool = True) -> str:
+    """Raghvi's name spelled so the voice says "Raagh-vee": Devanagari for the Hindi
+    voice, a long "aa" in English letters for an English voice."""
+    return _OWN_NAME.sub("राघवी" if is_hindi else "Raaghvi", text)
+
+
 def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     """
     Clean and normalize raw LLM text into smooth, human-conversational prose for TTS.
@@ -109,12 +123,7 @@ def clean_text_for_speech(text: str, is_hindi: bool = False) -> str:
     cleaned = strip_leftover_symbols(cleaned)
 
     # 11. Pronunciation Normalization for Raghvi's name
-    if is_hindi:
-        # In Hindi/Devanagari contexts, anchor directly to Devanagari script
-        cleaned = re.sub(r"\b[Rr]a+gh+vi\b", "राघवी", cleaned)
-    else:
-        # In English/Hinglish contexts, anchor vowel length so it is never pronounced "Rag-vee"
-        cleaned = re.sub(r"\b[Rr]aghvi\b", "Raaghvi", cleaned)
+    cleaned = say_own_name(cleaned, is_hindi)
 
     # 12. Normalize whitespace, consecutive newlines, and punctuation spacing
     cleaned = re.sub(r"[ \t]+", " ", cleaned)

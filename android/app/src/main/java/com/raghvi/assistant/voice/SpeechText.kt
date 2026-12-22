@@ -56,6 +56,12 @@ object SpeechText {
     private val strike = Regex("~~([^~]+)~~")
     private val bullet = Regex("(?m)^\\s*[-*•]\\s+")
     private val quote = Regex("(?m)^\\s*>\\s*")
+    // Her name however it is written ("Raghvi", "Raghavi", "रघवी"), said "Raagh-vee":
+    // the phone's voice is Hindi, so it is spoken from Devanagari.
+    private val ownName = Regex(
+        "(?<![\\w\\x{0900}-\\x{097F}])(?:[Rr]a+gh+a?vi+|RAGH?A?VI|र[ाअ]?घ्?व[ीि])" +
+            "(?![\\w\\x{0900}-\\x{097F}])"
+    )
     private val whitespace = Regex("[ \\t]+")
     private val newlines = Regex("\\n+")
 
@@ -101,6 +107,7 @@ object SpeechText {
         t = bullet.replace(t, "")
         t = emoji.replace(t, " ")
         t = leftoverSymbols.replace(t, " ")
+        t = ownName.replace(t, "राघवी")
         t = newlines.replace(t, ". ")
         t = whitespace.replace(t, " ")
         return t.trim()

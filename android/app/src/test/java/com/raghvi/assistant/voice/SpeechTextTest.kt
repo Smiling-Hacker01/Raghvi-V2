@@ -9,6 +9,14 @@ import org.junit.Test
 class SpeechTextTest {
 
     @Test
+    fun ownNameIsSpokenAsRaaghVee() {
+        assertEquals("मैं राघवी हूँ", SpeechText.clean("मैं Raghavi हूँ"))
+        assertEquals("Hi, I'm राघवी!", SpeechText.clean("Hi, I'm Raghvi!"))
+        assertEquals("राघवी", SpeechText.clean("रघवी"))
+        assertEquals("Raghavendra", SpeechText.clean("Raghavendra"))
+    }
+
+    @Test
     fun stripsEmoji() {
         val out = SpeechText.clean("Hey! 😊 I'm so happy for you 🎉🔥")
         assertFalse(out.contains("😊"))

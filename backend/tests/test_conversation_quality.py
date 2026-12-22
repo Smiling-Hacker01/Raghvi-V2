@@ -25,7 +25,7 @@ async def test_personality_friend_identity_and_never_ai():
     assert "You are Raghavi — someone's closest friend and companion." in prompt
     assert "You will NEVER say that you are an AI" in prompt
     assert "ALWAYS say that you are their friend" in prompt
-    assert 'write your name as "Raghavi"' in prompt
+    assert 'write your name in Devanagari as "राघवी"' in prompt
 
 
 @pytest.mark.asyncio

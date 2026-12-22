@@ -2,11 +2,14 @@ package com.raghvi.assistant.voice
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.raghvi.assistant.actions.ContactLookup
+import com.raghvi.assistant.actions.NameSounds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,8 +34,23 @@ class VoiceInputManager(private val context: Context) {
     private var activeLanguage: String = "hi-IN"
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
+    // Sounds of the names in the phone's contacts, to pick the recogniser's alternative
+    // that heard a name right ("साहिल", not "साइड"). Read on the phone; never sent anywhere.
+    @Volatile
+    private var contactNameKeys: Set<String> = emptySet()
+
     init {
         initRecognizer()
+        loadContactNames()
+    }
+
+    private fun loadContactNames() {
+        if (!ContactLookup.hasPermission(context)) return
+        Thread {
+            contactNameKeys = runCatching { NameSounds.nameKeys(ContactLookup.displayNames(context)) }
+                .onFailure { Log.w(TAG, "Couldn't read contact names for speech", it) }
+                .getOrDefault(emptySet())
+        }.apply { isDaemon = true }.start()
     }
 
     private fun initRecognizer() {
@@ -102,7 +120,7 @@ class VoiceInputManager(private val context: Context) {
             override fun onResults(results: Bundle?) {
                 _inputState.update { it.copy(isListening = false, rmsLevel = 0f) }
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim() ?: return
+                val spoken = NameSounds.bestAlternative(matches.orEmpty(), contactNameKeys) ?: return
 
                 val detection = WakePhraseDetector.detect(spoken)
                 val command = if (detection.isDetected && detection.remainingCommand.isNotBlank()) {
@@ -157,6 +175,10 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Write what the user said: a masked word ("c*****") can't be sent or understood.
+                putExtra(RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, false)
+            }
         }
 
         try {

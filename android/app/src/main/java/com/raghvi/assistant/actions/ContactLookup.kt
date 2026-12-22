@@ -18,6 +18,7 @@ import java.util.Locale
 object ContactLookup {
 
     private const val TAG = "ContactLookup"
+    private const val MAX_QUERY_WORDS = 4
 
     data class PhoneContact(
         val name: String,
@@ -33,10 +34,39 @@ object ContactLookup {
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    /** Every saved number whose contact name matches [name]. Empty without permission. */
+    /**
+     * The saved numbers whose contact name best matches [name] (see [bestMatches]): "Sahil
+     * roommate" finds "Sahil (Roommate)", or "Sahil Kumar" when no contact has both words,
+     * and "साहिल" when the name is saved in Hindi. Empty without permission.
+     */
     fun find(context: Context, name: String): List<PhoneContact> {
         val query = name.trim()
         if (query.isEmpty() || !hasPermission(context)) return emptyList()
+        val wanted = NameSounds.words(query).take(MAX_QUERY_WORDS)
+        if (wanted.isEmpty()) return emptyList()
+        val column = ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+        val byWord = read(context, wanted.joinToString(" OR ") { "$column LIKE ?" }, wanted.map { "%$it%" })
+        val matches = bestMatches(byWord, query)
+        // A name saved in the other script ("साहिल" for "Sahil") has no letters in common.
+        return matches.ifEmpty { bestMatches(read(context, null, emptyList()), query) }
+    }
+
+    /** Display names of the phone's contacts, to help speech recognition hear names. */
+    fun displayNames(context: Context): List<String> {
+        if (!hasPermission(context)) return emptyList()
+        return try {
+            context.contentResolver.query(
+                ContactsContract.Contacts.CONTENT_URI,
+                arrayOf(ContactsContract.Contacts.DISPLAY_NAME),
+                null, null, null
+            )?.use { c -> buildList { while (c.moveToNext()) c.getString(0)?.let { add(it) } } }.orEmpty()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Contacts permission was revoked", e)
+            emptyList()
+        }
+    }
+
+    private fun read(context: Context, selection: String?, args: List<String>): List<PhoneContact> {
         val country = countryIso(context)
         val found = mutableListOf<PhoneContact>()
         val projection = arrayOf(
@@ -50,14 +80,13 @@ object ContactLookup {
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 projection,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$query%"),
+                selection,
+                args.toTypedArray().takeIf { it.isNotEmpty() },
                 null
             )?.use { c ->
                 while (c.moveToNext()) {
                     val display = c.getString(0) ?: continue
                     val number = c.getString(1) ?: continue
-                    if (!nameMatches(display, query)) continue
                     val e164 = c.getString(2)
                         ?: runCatching { PhoneNumberUtils.formatNumberToE164(number, country) }.getOrNull()
                     val digits = whatsAppDigits(number, e164, country) ?: continue
@@ -71,7 +100,7 @@ object ContactLookup {
             Log.w(TAG, "Contacts permission was revoked", e)
             return emptyList()
         }
-        return distinctNumbers(found)
+        return found
     }
 
     private fun countryIso(context: Context): String {
@@ -86,9 +115,28 @@ object ContactLookup {
 
     /** True when every word of [query] starts a word of the contact's name. */
     fun nameMatches(displayName: String, query: String): Boolean {
-        val words = displayName.lowercase(Locale.ROOT).split(Regex("""[\s.,_-]+""")).filter { it.isNotEmpty() }
-        val wanted = query.lowercase(Locale.ROOT).split(Regex("""\s+""")).filter { it.isNotEmpty() }
-        return wanted.isNotEmpty() && wanted.all { w -> words.any { it.startsWith(w) } }
+        val wanted = NameSounds.words(query)
+        return wanted.isNotEmpty() && matchedWords(displayName, wanted) == wanted.size
+    }
+
+    /** How many of the [wanted] words the name has: as a word start, or the same name in the other script. */
+    private fun matchedWords(displayName: String, wanted: List<String>): Int {
+        val words = NameSounds.words(displayName)
+        return wanted.count { w -> words.any { it.startsWith(w) || NameSounds.sameName(it, w) } }
+    }
+
+    /**
+     * The contacts that match the most words of [query], one per number. Contacts with
+     * every word win; otherwise the closest ones ("Sahil Kumar" for "Sahil roommate"), so
+     * the user picks from a short list instead of searching WhatsApp. Empty if none match.
+     */
+    fun bestMatches(contacts: List<PhoneContact>, query: String): List<PhoneContact> {
+        val wanted = NameSounds.words(query)
+        if (wanted.isEmpty()) return emptyList()
+        val scored = contacts.map { it to matchedWords(it.name, wanted) }
+        val most = scored.maxOfOrNull { it.second } ?: 0
+        if (most == 0) return emptyList()
+        return distinctNumbers(scored.filter { it.second == most }.map { it.first })
     }
 
     /**

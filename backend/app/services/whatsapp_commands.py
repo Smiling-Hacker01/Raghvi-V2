@@ -97,6 +97,19 @@ _NOT_A_NAME = {
     "kya",
     "number",
     "link",
+    # "whatsapp par koi message aaya?": where and whether, not who
+    "par",
+    "pe",
+    "pr",
+    "aaya",
+    "aya",
+    "aayi",
+    "aai",
+    "aaye",
+    "naya",
+    "nayi",
+    "naye",
+    "hai",
 }
 
 # A meeting request that also mentions WhatsApp ("schedule a meeting with Rahul and
@@ -113,6 +126,69 @@ _CONTENT_MARKER = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _QUOTED = re.compile(r"[\"“”'‘’](.+?)[\"“”'‘’]")
+
+# Hindi speech recognition writes Devanagari ("साहिल को बोल दो कि मैं लेट हूँ"). The
+# command words are read in their Hinglish form, the name before को/से/का/ने is written
+# the way a phone saves it ("Sahil"), and the message keeps the user's own script.
+_DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+_DEVANAGARI_WORD = re.compile(r"[\u0900-\u0963\u0971-\u097f]+")
+_HINDI_COMMAND_WORDS = {
+    "व्हाट्सएप": "whatsapp", "व्हाट्सऐप": "whatsapp", "वॉट्सऐप": "whatsapp",
+    "वॉट्सएप": "whatsapp", "वाट्सएप": "whatsapp", "मैसेज": "message", "मेसेज": "message",
+    "मैसेजेस": "messages", "टेक्स्ट": "text", "भेज": "bhej", "भेजो": "bhejo",
+    "भेजना": "bhejna", "बोल": "bol", "बोलो": "bolo", "कह": "keh", "कहो": "kaho",
+    "बता": "bata", "बताओ": "batao", "लिख": "likh", "लिखो": "likho", "रिप्लाई": "reply",
+    "जवाब": "jawab", "कर": "kar", "करो": "karo", "करना": "karna", "दो": "do",
+    "देना": "dena", "को": "ko", "से": "se", "का": "ka", "की": "ki", "के": "ke", "ने": "ne",
+    "कि": "ki", "पर": "par", "पे": "pe", "उसको": "usko", "उसे": "use", "मुझे": "mujhe",
+    "मेरे": "mere", "मेरा": "mera", "मेरी": "meri", "कोई": "koi", "किसी": "kisi",
+    "क्या": "kya", "आया": "aaya", "आई": "aayi", "आयी": "aayi", "पढ़ो": "padho",
+    "सुनाओ": "sunao", "दिखाओ": "dikhao", "बिज़नेस": "business", "पर्सनल": "personal",
+    "प्लीज": "please", "प्लीज़": "please",
+}  # fmt: skip
+_HINDI_CASE_MARKERS = {"को", "से", "का", "की", "के", "ने"}
+# Words that sit before को/से/का but are not people.
+_HINDI_NOT_A_NAME = {
+    "उस", "इस", "किस", "मुझ", "तुझ", "हम", "तुम", "आप", "सब", "सबको", "दोबारा", "फिर",
+    "अभी", "आज", "कल", "घर", "ऑफिस", "उन", "इन", "जिस", "वहां", "यहां", "मैं", "किसी",
+    "पहले", "बाद", "शाम", "सुबह", "रात", "टाइम", "समय",
+}  # fmt: skip
+_HINDI_CONTENT_MARKER = re.compile(
+    r"(?:^|\s)(?:कि|कहना\s+है\s+कि|बोलना\s+है\s+कि|लिखना\s+है\s+कि)\s+(.+)$", re.DOTALL
+)
+_HINDI_TRAILING_COMMAND = re.compile(
+    r"[\s,]*(?:(?:(?:पर|पे)\s+)?(?:व्हाट्सएप|व्हाट्सऐप|वॉट्सऐप|वॉट्सएप|वाट्सएप)(?:\s+(?:पर|पे))?"
+    r"(?:\s+(?:भेज|बोल|कह)\s*दो)?|(?:भेज|बोल|कह)\s*दो|प्लीज़?)[\s।.!]*$"
+)
+
+
+def _hinglish_view(text: str) -> str:
+    """The request with its Devanagari command words and names in Latin letters."""
+    words = text.split()
+    out = []
+    for i, word in enumerate(words):
+        core = word.strip("।.,!?\"'“”")
+        nxt = words[i + 1].strip("।.,!?") if i + 1 < len(words) else ""
+        if not _DEVANAGARI.search(core):
+            out.append(word)
+        elif core in _HINDI_COMMAND_WORDS:
+            out.append(word.replace(core, _HINDI_COMMAND_WORDS[core]))
+        elif nxt in _HINDI_CASE_MARKERS and core not in _HINDI_NOT_A_NAME:
+            from app.services.command_text import transliterate_name
+
+            out.append(word.replace(core, transliterate_name(core)))
+        else:
+            out.append(word)
+    return " ".join(out)
+
+
+def _hindi_content(text: str) -> str | None:
+    """The user's own Devanagari words after "कि", without the command words after them."""
+    match = _HINDI_CONTENT_MARKER.search(text)
+    if not match:
+        return None
+    content = _HINDI_TRAILING_COMMAND.sub("", match.group(1).strip()).strip(" ,")
+    return content if len(content) >= 2 else None
 
 
 @dataclass
@@ -204,6 +280,11 @@ def parse_whatsapp_command(message: str) -> WhatsAppCommand | None:
     if yields_to_memory_or_reminder(text) or _MEETING_REQUEST.search(text):
         return None
 
+    original = text
+    if _DEVANAGARI.search(text):
+        text = _hinglish_view(text)
+        low = text.lower()
+
     says_whatsapp = re.search(_WHATSAPP, low) is not None
     says_message = re.search(rf"\b{_MESSAGE}\b", low) is not None
     if not (says_whatsapp or says_message):
@@ -218,14 +299,16 @@ def parse_whatsapp_command(message: str) -> WhatsAppCommand | None:
     account = _account(low)
     wants_send = (
         re.search(rf"\b{_SEND_VERB}\b", low) is not None
-        or re.search(rf"{_WHATSAPP}\s+kar(?:o|\s*do|na|\s*dena)\b", low) is not None
+        or re.search(rf"(?:{_WHATSAPP}|{_MESSAGE})\s+kar(?:o|\s*do|na|\s*dena)\b", low) is not None
         # "message Rahul", "text him" — as verbs only when a person follows directly.
-        or re.search(
-            r"(?:^|\b(?:please|can\s+you|could\s+you|pls)\s+)(?:message|text|whatsapp)\s+"
-            r"(?:him|her|them|[A-Za-z]\w*)",
-            low,
+        or any(
+            m.group(1) in ("him", "her", "them") or m.group(1) not in _NOT_A_NAME
+            for m in re.finditer(
+                r"(?:^|\b(?:please|can\s+you|could\s+you|pls)\s+)(?:message|text|whatsapp)\s+"
+                r"([a-z]\w*)",
+                low,
+            )
         )
-        is not None
         # "whatsapp Amit 'running late'" — a named person plus the user's own words.
         or (contact is not None and _QUOTED.search(text) is not None)
     )
@@ -241,7 +324,9 @@ def parse_whatsapp_command(message: str) -> WhatsAppCommand | None:
                 question="The user wants to send a WhatsApp message but did not say to whom. "
                 "Ask who it should go to.",
             )
-        content = _content(text, contact)
+        content = (_hindi_content(original) if original != text else None) or _content(
+            text, contact
+        )
         if not content:
             return WhatsAppCommand(
                 kind="needs_detail",

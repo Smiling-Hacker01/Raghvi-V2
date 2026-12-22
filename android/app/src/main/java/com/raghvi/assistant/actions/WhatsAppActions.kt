@@ -107,7 +107,7 @@ object WhatsAppActions {
             else -> ContactChoice.Ask(
                 Result.ChooseContact(
                     matches,
-                    "You have ${matches.size} contacts named ${request.contact}. Which one should get this?"
+                    "I found ${matches.size} contacts for ${request.contact}. Which one should get this?"
                 )
             )
         }
