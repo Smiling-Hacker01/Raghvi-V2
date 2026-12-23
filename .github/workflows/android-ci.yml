@@ -62,10 +62,11 @@ jobs:
           RAGHVI_KEY_ALIAS: ${{ secrets.RAGHVI_KEY_ALIAS }}
           RAGHVI_KEY_PASSWORD: ${{ secrets.RAGHVI_KEY_PASSWORD }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           missing=""
           for name in RAGHVI_KEYSTORE_BASE64 RAGHVI_KEYSTORE_PASSWORD RAGHVI_KEY_ALIAS \
-                      RAGHVI_KEY_PASSWORD FIREBASE_SERVICE_ACCOUNT_JSON; do
+                      RAGHVI_KEY_PASSWORD FIREBASE_SERVICE_ACCOUNT_JSON GOOGLE_SERVICES_JSON; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
@@ -92,6 +93,17 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         run: bash .github/scripts/accept-android-licenses.sh
 
+      # google-services.json is kept out of the repo; without it the build has no
+      # Firebase and testers would get no push notifications.
+      - name: Add Firebase config
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          jq -e '.client | length > 0' android/app/google-services.json > /dev/null
+
       - name: Build signed release APK
         if: steps.ready.outputs.ok == 'true'
         working-directory: android
@@ -106,6 +118,10 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RAGHVI_KEYSTORE_FILE"
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          # The APK must carry Firebase (push notifications), or it isn't sent.
+          unzip -p app/build/outputs/apk/release/app-release.apk resources.arsc \
+            | grep -aq google_app_id \
+            || { echo "::error::Release APK has no Firebase config"; exit 1; }
 
       - name: Set up Node.js
         if: steps.ready.outputs.ok == 'true'
@@ -138,4 +154,6 @@ jobs:
 
       - name: Remove signing key and credentials from the runner
         if: always()
-        run: rm -f "$RUNNER_TEMP/raghvi-release.jks" "$RUNNER_TEMP/firebase-service-account.json"
+        run: |
+          rm -f "$RUNNER_TEMP/raghvi-release.jks" "$RUNNER_TEMP/firebase-service-account.json" \
+            android/app/google-services.json
