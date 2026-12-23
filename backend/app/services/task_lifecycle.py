@@ -324,6 +324,14 @@ async def follow_up_context(
                         or_(Task.followed_up_at.is_(None), Task.followed_up_at < asked_lately),
                     ),
                     and_(
+                        # Noticed in chat with a time nobody could ask about then.
+                        Task.kind == TaskKind.HABIT,
+                        Task.status.in_(OPEN_STATUSES),
+                        Task.remind_time.is_(None),
+                        Task.followed_up_at.is_(None),
+                        Task.created_at >= recent,
+                    ),
+                    and_(
                         Task.kind == TaskKind.GOAL,
                         Task.status.in_(OPEN_STATUSES),
                         Task.due_date < stamp,
@@ -353,6 +361,16 @@ async def follow_up_context(
                 f'- Task "{task.title}" was for {when} and was not done (marked failed). '
                 f"Options: do it today or another day (reschedule), or drop it.{moved}"
             )
+        elif (
+            task.kind == TaskKind.HABIT
+            and not task.remind_time
+            and not task.followed_up_at
+            and task.created_at >= recent
+        ):
+            lines.append(
+                f'- Daily habit "{task.title}" was just added without a reminder time. Ask '
+                "once at what time each day they'd like to be reminded."
+            )
         elif task.kind == TaskKind.HABIT:
             state = habits.get(task.id)
             if not state or not state.missed_yesterday:
@@ -374,7 +392,7 @@ async def follow_up_context(
     await session.commit()
     return (
         "[TASK CHECK-IN]\n"
-        "Some of their tasks slipped. First answer what they said. Then, only if the moment "
+        "Some of their tasks need a word. First answer what they said. Then, only if the moment "
         "fits (not if they are upset or busy with something else), ask about these once, "
         "briefly and kindly, in their language:\n"
         + "\n".join(lines)

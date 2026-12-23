@@ -449,7 +449,7 @@ def test_briefing_names_habits_goals_and_what_was_missed():
             calendar="ok",
         )
     )
-    assert "Roz ki aadatein: Gym." in text
+    assert "Aaj ki aadatein: Gym." in text
     assert "Goals: Python (5 din baaki), Report (aaj deadline)." in text
     assert "Kal reh gaye: Rent." in text
 
