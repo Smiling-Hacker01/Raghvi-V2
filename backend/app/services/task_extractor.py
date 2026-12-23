@@ -35,6 +35,7 @@ class ExtractionContext:
     timezone: str = "UTC"
     conversation: list[dict[str, str]] = field(default_factory=list)
     pending: list[Task] = field(default_factory=list)
+    said: str = ""  # the latest message, for telling "subah 5 baje" from "shaam 5 baje"
 
 
 @dataclass
@@ -276,6 +277,7 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         from app.services.memory.extractor import MemoryExtractor
 
         context = await TaskExtractor.context_for(user_id, session)
+        context.said = message
         found = await TaskExtractor.extract(message, context, with_facts)
         created = await TaskExtractor.create_tasks_from_extraction(
             user_id=user_id, extracted_tasks=found.tasks, session=session, context=context
@@ -316,9 +318,16 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         from datetime import timedelta
 
         from app.models.task import TaskKind
-        from app.services.meeting_time import MeetingTimeError, resolve_meeting_time
         from app.services.reminder_service import ReminderService
-        from app.services.task_commands import MORNING, Due, TaskTimeError, remind_at, resolve_due
+        from app.services.task_commands import (
+            MORNING,
+            Due,
+            TaskTimeError,
+            _without_clock,
+            remind_at,
+            resolve_due,
+            task_clock,
+        )
         from app.services.task_lifecycle import GOAL_DEFAULT_DAYS
         from app.services.task_service import TaskService
 
@@ -341,16 +350,20 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                 due = None
                 legacy_due = None
                 remind_time = None
+                said = context.said if context is not None else ""
                 if kind == TaskKind.HABIT:
                     if task_data.get("time"):
                         try:
-                            clock = resolve_meeting_time(task_data["time"])
+                            clock = task_clock(str(task_data["time"]), said)
                             remind_time = f"{clock.hour:02d}:{clock.minute:02d}"
-                        except MeetingTimeError:
+                        except TaskTimeError:
+                            # Nobody can be asked here: no reminder beats one 12 hours off.
                             logger.info("Extracted habit has an unclear time; saved without one")
                 elif context is not None and (task_data.get("date") or task_data.get("time")):
                     try:
-                        due = resolve_due(task_data.get("date"), task_data.get("time"), context.now)
+                        due = resolve_due(
+                            task_data.get("date"), task_data.get("time"), context.now, said
+                        )
                     except TaskTimeError:
                         logger.info("Extracted task has an unusable time; saved without one")
                 elif task_data.get("due_date"):
@@ -370,6 +383,8 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                 title = " ".join(str(task_data["title"]).split())
                 # "Flat dhoondhna hai" -> "Flat dhoondhna": the list holds the thing to do.
                 title = re.sub(r"\s+(?:hai|hain|he)$", "", title, flags=re.IGNORECASE)
+                if task_data.get("time"):
+                    title = _without_clock(title)
                 task = await TaskService.create_task(
                     user_id=user_id,
                     title=title[:1].upper() + title[1:],

@@ -11,7 +11,7 @@ when it can't be asked.
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -28,6 +28,29 @@ MORNING = time(9, 0)
 LIST_LIMIT = 8
 PRIORITIES = ("low", "medium", "high", "urgent")
 
+# Words that put "5 baje" in the morning or the evening, the ways people spell them.
+_AM_WORDS = re.compile(
+    r"\b(?:subah|subha|subh|subhe|subeh|sube|suba|savere|sawere|savera|sawera|morning)\b"
+    r"|सुबह|सवेरे",
+    re.I,
+)
+_PM_WORDS = re.compile(
+    r"\b(?:shaam|sham|raat|dopahar|dupahar|dopehar|dophar|evening|night|tonight|afternoon)\b"
+    r"|शाम|रात|दोपहर",
+    re.I,
+)
+_PERIOD_WORDS = re.compile(f"{_AM_WORDS.pattern}|{_PM_WORDS.pattern}", re.I)
+# "raat 12 baje" and "raat 2 baje" are after midnight; "raat 9 baje" is evening.
+_NIGHT_WORDS = re.compile(r"\b(?:raat|night|tonight)\b|रात", re.I)
+# Waking up happens in the morning and going to bed at night, even when neither is said.
+_WAKE_WORDS = re.compile(
+    r"\b(?:uth|utha|uthi|uthna|uthne|uthke|uthkar|uthunga|uthungi|uthta|uthti|jagna|jagne|"
+    r"jaagna|jaagne|wake|waking|woke)\b",
+    re.I,
+)
+_SLEEP_WORDS = re.compile(r"\b(?:sona|sone|so\s+jaana|so\s+jana|sleep|sleeping|bed)\b", re.I)
+_BARE_CLOCK = re.compile(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:baje|bje|o'?clock)?")
+
 
 @dataclass
 class TaskCommand:
@@ -42,6 +65,9 @@ class TaskCommand:
     question: str | None = None  # needs_detail: what to ask
     view_date: str | None = None  # view: only this day
     task_kind: str = TaskKind.TASK
+    # The user's own words, to tell "subah 5 baje" from "shaam 5 baje". Context for
+    # reading the command, not part of it.
+    said: str = field(default="", compare=False)
 
 
 @dataclass
@@ -78,18 +104,72 @@ class TaskTimeError(ValueError):
         self.question = question
 
 
-def resolve_due(date_text: str | None, time_text: str | None, now: datetime) -> Due | None:
+def _period(text: str, hour: int) -> str | None:
+    """ "am" or "pm" when ``text`` says which for ``hour`` ("subh 5 baje", "5 baje uthna"),
+    else None. With both kinds of word, the one nearest the hour counts."""
+    marks = [(m.start(), "am") for m in _AM_WORDS.finditer(text)]
+    marks += [
+        (m.start(), "night" if _NIGHT_WORDS.fullmatch(m.group()) else "pm")
+        for m in _PM_WORDS.finditer(text)
+    ]
+    if marks:
+        at = re.search(rf"(?<!\d){hour}(?!\d)", text)
+        if at is None:
+            kinds = {kind for _, kind in marks}
+            return kinds.pop() if len(kinds) == 1 else None
+        return min(marks, key=lambda mark: abs(mark[0] - at.start()))[1]
+    if _WAKE_WORDS.search(text):
+        return "am"
+    if _SLEEP_WORDS.search(text):
+        return "pm"
+    return None
+
+
+def task_clock(time_text: str, said: str = "") -> time:
+    """The clock time of a task or habit. "subah 5 baje" is 5 AM and "5 baje uthna" too;
+    1-3 baje is afternoon and 12 baje noon. Anything else said without morning or evening
+    raises TaskTimeError with the question to ask, so a reminder never lands 12 hours off.
+    """
+    from app.services.meeting_time import MeetingTimeError, resolve_meeting_time
+
+    text = " ".join(_PERIOD_WORDS.sub(" ", time_text or "").split()).lower()
+    bare = _BARE_CLOCK.fullmatch(text)
+    if bare and 1 <= int(bare.group(1)) <= 12:
+        hour, minute = int(bare.group(1)), int(bare.group(2) or 0)
+        if minute > 59:
+            raise TaskTimeError("Ask the user what time they meant; that time could not be read.")
+        period = _period(time_text or "", hour) or _period(said or "", hour)
+        if period is None:
+            if hour == 12 or hour <= 3:
+                period = "pm"
+            else:
+                raise TaskTimeError(
+                    f"Ask whether {hour} baje is in the morning or evening (subah ya shaam)."
+                )
+        if period == "night":
+            period = "am" if hour == 12 or hour <= 4 else "pm"
+        return time(hour % 12 + (12 if period == "pm" else 0), minute)
+    try:
+        return resolve_meeting_time(text)
+    except MeetingTimeError as e:
+        if "morning or the evening" in str(e):
+            raise TaskTimeError(
+                f"Ask whether {time_text} is in the morning or evening (subah ya shaam)."
+            ) from e
+        raise TaskTimeError(
+            "Ask the user what time they meant; that time could not be read."
+        ) from e
+
+
+def resolve_due(
+    date_text: str | None, time_text: str | None, now: datetime, said: str = ""
+) -> Due | None:
     """The due moment for what the user said, in ``now``'s zone; None if they said neither.
 
-    A time with no day is today while it is still ahead, otherwise tomorrow. "5 baje" is
-    read the way meetings read it (8-11 morning, 12-7 afternoon/evening), and the reply
-    names the time, so a misread is caught at once.
+    A time with no day is today while it is still ahead, otherwise tomorrow. The time is
+    read by ``task_clock`` with ``said`` (the user's words) for morning or evening.
     """
-    from app.services.meeting_time import (
-        MeetingTimeError,
-        resolve_meeting_date,
-        resolve_meeting_time,
-    )
+    from app.services.meeting_time import MeetingTimeError, resolve_meeting_date
 
     date_text, time_text = (date_text or "").strip(), (time_text or "").strip()
     if time_text and not any(ch.isdigit() for ch in time_text):
@@ -99,14 +179,11 @@ def resolve_due(date_text: str | None, time_text: str | None, now: datetime) -> 
         return None
     try:
         day = resolve_meeting_date(date_text, now.date()) if date_text else None
-        clock = resolve_meeting_time(time_text) if time_text else None
     except MeetingTimeError as e:
-        text = str(e)
-        if "morning or the evening" in text:
-            raise TaskTimeError(f"Ask whether {time_text} is in the morning or evening.") from e
         raise TaskTimeError(
-            "Ask the user when it is due; the day or time they gave could not be read."
+            "Ask the user when it is due; the day they gave could not be read."
         ) from e
+    clock = task_clock(time_text, said) if time_text else None
     if clock is None:
         return Due(datetime.combine(day, MORNING, tzinfo=now.tzinfo), has_time=False)
     if day is None:
@@ -176,7 +253,7 @@ _VIEW_ASK = re.compile(
 _VIEW_MINE = re.compile(r"\b(?:my|mere|meri|mera|aaj|kal|pending)\b", re.I)
 _VIEW_TODAY = re.compile(r"\baaj\s+(?:kya\s+)?(?:kya\s+)?karna\s+hai\b", re.I)
 _HABIT = re.compile(
-    r"\b(?:roz|rozana|roj|daily|har\s+(?:din|roz|subah|shaam|raat)|every\s+(?:day|morning|"
+    r"\b(?:roz|rozana|roj|daily|har\s+(?:din|roz|subah|subh|shaam|raat)|every\s+(?:day|morning|"
     r"evening|night)|each\s+day)\b",
     re.I,
 )
@@ -200,9 +277,6 @@ _MOVE_EN = re.compile(
 )
 _CALENDAR_WORDS = re.compile(r"\b(?:meeting|meet|event|call|appointment|calendar)\b", re.I)
 _URGENT = re.compile(r"\b(?:urgent|asap|zaroori|jaruri|zaruri|important)\b", re.I)
-_PERIOD_WORDS = re.compile(
-    r"\b(?:subah|shaam|sham|raat|dopahar|morning|evening|night|afternoon)\b", re.I
-)
 _NOT_A_TITLE = {"karo", "kar do", "do", "dena", "de", "please", "hai", "na"}
 
 
@@ -233,7 +307,8 @@ def parse_task_command(text: str) -> TaskCommand | None:
                 kind="reschedule",
                 title=_strip(match.group("what")),
                 date=day,
-                time=_with_period(when, clock),
+                time=_clear_clock(clock, clean),
+                said=clean,
             )
     for pattern in _ADD:
         match = pattern.match(clean)
@@ -259,7 +334,6 @@ def parse_task_command(text: str) -> TaskCommand | None:
             title = _HABIT.sub(" ", title)
         title = _strip(_URGENT.sub(" ", title))
         priority = "high" if _URGENT.search(what) else "medium"
-        clock = _with_period(what, said_clock)
         if not title or title.lower() in _NOT_A_TITLE:
             return TaskCommand(
                 kind="needs_detail",
@@ -269,9 +343,10 @@ def parse_task_command(text: str) -> TaskCommand | None:
             kind="add",
             title=title,
             date=None if habit else day,
-            time=clock,
+            time=_clear_clock(said_clock, clean),
             priority=priority,
             task_kind=TaskKind.HABIT if habit else TaskKind.TASK,
+            said=clean,
         )
     if _VIEW_TODAY.search(clean):
         return TaskCommand(kind="view", view_date="aaj")
@@ -282,17 +357,19 @@ def parse_task_command(text: str) -> TaskCommand | None:
     return None
 
 
-def _with_period(text: str, clock: str | None) -> str | None:
-    """'5 baje' said with 'subah'/'shaam' is a clear time: '5 am' / '5 pm'."""
-    if not clock or not clock.lower().endswith("baje"):
+def _clear_clock(clock: str | None, said: str) -> str | None:
+    """ "5 baje" said with "subh" or "shaam" is a clear time: "5 am" / "5 pm"."""
+    bare = _BARE_CLOCK.fullmatch((clock or "").strip().lower())
+    if not bare or not 1 <= int(bare.group(1)) <= 12:
         return clock
-    lower = text.lower()
-    number = clock.lower().removesuffix("baje").strip()
-    if re.search(r"\b(?:subah|morning)\b", lower):
-        return f"{number} am"
-    if re.search(r"\b(?:shaam|sham|raat|dopahar|evening|night|afternoon)\b", lower):
-        return f"{number} pm"
-    return clock
+    hour = int(bare.group(1))
+    period = _period(said, hour)
+    if period is None:
+        return clock
+    if period == "night":
+        period = "am" if hour == 12 or hour <= 4 else "pm"
+    minute = f":{bare.group(2)}" if bare.group(2) else ""
+    return f"{bare.group(1)}{minute} {period}"
 
 
 def _strip(value: str) -> str:
@@ -309,24 +386,46 @@ def _strip(value: str) -> str:
 # --- from Gemini's form ------------------------------------------------------------------
 
 
-def from_form(u: Any) -> TaskCommand:
-    """Gemini's task form (add / complete / reschedule / drop / view) as a TaskCommand."""
+def _without_clock(title: str) -> str:
+    """ "Subh 5 baje uth kar padhna" -> "Uth kar padhna": the time lives in the reminder."""
+    cleaned = re.sub(
+        r"\b\d{1,2}(?:[:.]\d{2})?\s*(?:baje|bje|am|pm|a\.m\.|p\.m\.)(?!\w)", " ", title, flags=re.I
+    )
+    if cleaned == title:
+        return title
+    cleaned = " ".join(_PERIOD_WORDS.sub(" ", cleaned).split()).strip(" ,.-")
+    cleaned = re.sub(r"^(?:ko|ke|pe|par|at)\s+", "", cleaned, flags=re.I)
+    return cleaned[:1].upper() + cleaned[1:] if cleaned else title
+
+
+def from_form(u: Any, said: str = "") -> TaskCommand:
+    """Gemini's task form (add / complete / reschedule / drop / view) as a TaskCommand.
+    ``said`` is the user's own words, for telling morning from evening."""
     title = " ".join((u.task or "").split()).strip(" \"'“”") or None
     if u.action == "view_tasks":
         return TaskCommand(kind="view", view_date=u.date)
     if u.action in ("complete_task", "reschedule_task", "drop_task"):
         kind = {"complete_task": "complete", "reschedule_task": "reschedule"}.get(u.action, "drop")
+        when = u.time
+        if kind == "reschedule" and not (u.date or when):
+            # "shaam 7 baje" answering "kis time yaad dilaun?" can come back without its
+            # time; the latest message still has it.
+            from app.services.meeting_time import find_time_phrase
+
+            when = find_time_phrase(said.split("\n", 1)[0])
         if not title:
             return TaskCommand(kind="needs_detail", question="Ask which task they mean.")
-        if kind == "reschedule" and not (u.date or u.time):
+        if kind == "reschedule" and not (u.date or when):
             return TaskCommand(
                 kind="needs_detail", question=f'Ask when "{title}" should be done instead.'
             )
-        return TaskCommand(kind=kind, title=title, date=u.date, time=u.time)
+        return TaskCommand(kind=kind, title=title, date=u.date, time=when, said=said)
     if not title:
         return TaskCommand(kind="needs_detail", question="Ask what the task or reminder is.")
     priority = u.priority if u.priority in PRIORITIES else "medium"
     task_kind = u.task_kind if u.task_kind in (k.value for k in TaskKind) else TaskKind.TASK
+    if u.time:
+        title = _without_clock(title)
     return TaskCommand(
         kind="add",
         title=title[:1].upper() + title[1:],
@@ -334,6 +433,7 @@ def from_form(u: Any) -> TaskCommand:
         time=u.time,
         priority=priority,
         task_kind=task_kind,
+        said=said,
     )
 
 
@@ -481,7 +581,7 @@ async def _add(
         return await _add_habit(command, user_id, session, now)
 
     try:
-        due = resolve_due(command.date, command.time, now)
+        due = resolve_due(command.date, command.time, now, command.said)
     except TaskTimeError as e:
         return _needs(e.question)
     defaulted = None
@@ -522,28 +622,35 @@ async def _add(
             f'Added to their list for {due.describe(now)}: "{task.title}".{reminder} If it '
             "isn't done by the end of that day it will count as not done."
         )
+    if defaulted:
+        follow = defaulted
+    elif not due.has_time:
+        # No time was said: the day is set, and Raghvi asks once if a time would help.
+        follow = (
+            "They gave no time. In the same short reply, ask at what time they'd like the "
+            'reminder (e.g. "shaam 6 baje"); it is fine to leave it as it is.'
+        )
+    else:
+        follow = "Don't ask follow-up questions."
     return (
         "[TASK: ADDED]\n"
-        f"{what}\n"
-        + (defaulted + "\n" if defaulted else "")
-        + "Confirm it in one short line in their language, naming it and when. Don't ask "
-        "follow-up questions unless something is unclear."
+        f"{what}\n{follow}\n"
+        "Confirm it in one short line in their language, naming it and when."
     )
 
 
 async def _add_habit(
     command: TaskCommand, user_id: str, session: AsyncSession, now: datetime
 ) -> str:
-    from app.services.meeting_time import MeetingTimeError, resolve_meeting_time
     from app.services.task_lifecycle import close_days
     from app.services.task_service import TaskService
 
     remind = None
     if command.time:
         try:
-            clock = resolve_meeting_time(command.time)
-        except MeetingTimeError:
-            return _needs(f"Ask whether {command.time} is in the morning or evening.")
+            clock = task_clock(command.time, command.said)
+        except TaskTimeError as e:
+            return _needs(e.question)
         remind = f"{clock.hour:02d}:{clock.minute:02d}"
     task = await TaskService.create_task(
         user_id=str(user_id),
@@ -557,12 +664,20 @@ async def _add_habit(
     if remind:
         # Today's reminder now, not at the next sweep.
         await close_days(session)
-    when = f" A reminder will come every day at {_clock_label(remind)}." if remind else ""
+    if remind:
+        when = f" A reminder will come every day at {_clock_label(remind)}."
+        ask = ""
+    else:
+        when = ""
+        ask = (
+            " They gave no time: in the same reply, ask at what time each day they'd like "
+            'the reminder (e.g. "subah 6 baje").'
+        )
     return (
         "[TASK: ADDED]\n"
         f'Added a daily habit: "{task.title}". Each day it is checked off on its own, and a '
         f"streak is kept.{when}\n"
-        "Confirm it in one short, encouraging line in their language."
+        f"Confirm it in one short, encouraging line in their language.{ask}"
     )
 
 
@@ -604,12 +719,14 @@ async def _reschedule(
     if isinstance(picked, str):
         return picked
     if picked.kind == TaskKind.HABIT:
-        return _needs(
-            f'"{picked.title}" is a daily habit, so it has no single day to move. Ask whether '
-            "they want a different reminder time, or to stop the habit."
-        )
+        if not command.time:
+            return _needs(
+                f'"{picked.title}" is a daily habit, so it has no single day to move. Ask '
+                "whether they want a different reminder time, or to stop the habit."
+            )
+        return await _set_habit_time(picked, command, session, now)
     try:
-        due = resolve_due(command.date, command.time, now)
+        due = resolve_due(command.date, command.time, now, command.said)
     except TaskTimeError as e:
         return _needs(e.question)
     if due is None:
@@ -634,6 +751,38 @@ async def _reschedule(
     return (
         "[TASK: MOVED]\n"
         f'"{picked.title}" now has its {label} on {due.describe(now)}.{again}{reminder}{tip}\n'
+        "Confirm it in one short line in their language."
+    )
+
+
+async def _set_habit_time(
+    habit: Task, command: TaskCommand, session: AsyncSession, now: datetime
+) -> str:
+    """A daily habit's reminder moves to the time they gave, from today on."""
+    from sqlalchemy import delete
+
+    from app.models.reminder import Reminder
+    from app.services.task_lifecycle import close_days
+
+    try:
+        clock = task_clock(command.time or "", command.said)
+    except TaskTimeError as e:
+        return _needs(e.question)
+    habit.remind_time = f"{clock.hour:02d}:{clock.minute:02d}"
+    # The reminder still waiting at the old time would ring at the wrong hour.
+    await session.execute(
+        delete(Reminder).where(
+            Reminder.task_id == habit.id,
+            Reminder.sent.is_(False),
+            Reminder.reminder_time > now.astimezone(UTC).replace(tzinfo=None),
+        )
+    )
+    await session.commit()
+    await close_days(session)
+    return (
+        "[TASK: HABIT TIME SET]\n"
+        f'The daily habit "{habit.title}" will now be reminded every day at '
+        f"{_clock_label(habit.remind_time)}.\n"
         "Confirm it in one short line in their language."
     )
 

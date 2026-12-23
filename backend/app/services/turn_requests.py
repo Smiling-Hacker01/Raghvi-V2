@@ -76,6 +76,7 @@ async def understand_turn(
     try:
         conversation = await recent_conversation(user_id, session)
         meetings = await recent_meetings(user_id, session, timezone)
+        open_tasks = await open_task_titles(user_id, session, timezone)
     except Exception:
         logger.exception("Couldn't load the conversation for understanding; using parsers")
         return await _from_parsers(message, user_id, session)
@@ -84,7 +85,7 @@ async def understand_turn(
 
     now = datetime.now(_zone(timezone))
     understood = await understand_request(
-        conversation, now, timezone, [m["label"] for m in meetings]
+        conversation, now, timezone, [m["label"] for m in meetings], open_tasks
     )
     if understood is None:
         return await _from_parsers(message, user_id, session)
@@ -117,6 +118,27 @@ async def recent_conversation(user_id: str, session: AsyncSession) -> list[dict[
         )
     ).all()
     return [{"role": r[0], "content": r[1]} for r in reversed(rows)]
+
+
+async def open_task_titles(user_id: str, session: AsyncSession, timezone: str) -> list[str]:
+    """Titles of the open tasks and the habits not yet ticked today, so "gym gaya tha"
+    can be read as ticking off the gym habit."""
+    from app.models.task import TaskKind
+    from app.services.task_commands import pending_tasks
+    from app.services.task_lifecycle import habit_states
+
+    tasks = await pending_tasks(user_id, session)
+    today = datetime.now(_zone(timezone)).date()
+    states = await habit_states(tasks, today, session)
+    titles = []
+    for task in tasks:
+        if task.kind == TaskKind.HABIT:
+            if states[task.id].done_today:
+                continue
+            titles.append(f"{task.title} (daily habit)")
+        else:
+            titles.append(task.title)
+    return titles
 
 
 async def recent_meetings(
@@ -314,7 +336,9 @@ def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
     if action in ("add_task", "complete_task", "reschedule_task", "drop_task", "view_tasks"):
         from app.services.task_commands import from_form
 
-        return TurnRequest("task", from_form(u))
+        # The latest message first: "subah" there is what the time was answering.
+        said = "\n".join(reversed(user_words[-2:]))
+        return TurnRequest("task", from_form(u, said))
     return TurnRequest()
 
 

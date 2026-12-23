@@ -44,7 +44,11 @@ class DayPlan:
     due_today: list[tuple[datetime | None, str]] = field(default_factory=list)
     overdue: list[str] = field(default_factory=list)  # still open, past their day/deadline
     missed: list[str] = field(default_factory=list)  # one-off tasks not done yesterday
-    habits: list[str] = field(default_factory=list)  # daily habits not yet done today
+    # Daily habits not yet done today whose time is still ahead (or that have no time),
+    # named with their time: "Gym (6 PM)".
+    habits: list[str] = field(default_factory=list)
+    # Not done yet, but their time today has gone by: asked about, not announced.
+    habits_passed: list[str] = field(default_factory=list)
     goals: list[tuple[str, int]] = field(default_factory=list)  # (title, days left)
     calendar: str = CALENDAR_NOT_CONNECTED
 
@@ -56,6 +60,7 @@ class DayPlan:
             or self.overdue
             or self.missed
             or self.habits
+            or self.habits_passed
             or self.goals
         )
 
@@ -140,7 +145,14 @@ def compose(plan: DayPlan) -> str:
         tasks = [f"{title} ({_clock(due)})" if due else title for due, title in plan.due_today]
         lines.append("Aaj ke kaam: " + _named(tasks) + ".")
     if plan.habits:
-        lines.append("Roz ki aadatein: " + _named(plan.habits) + ".")
+        lines.append("Aaj ki aadatein: " + _named(plan.habits) + ".")
+    if plan.habits_passed:
+        # Told late in the day, "subah 5 baje uthna" is a question, not a plan.
+        lines.append(
+            "Inka time nikal gaya, ho gaye hon to bata dena, tick kar dungi: "
+            + _named(plan.habits_passed)
+            + "."
+        )
     if plan.goals:
         goals = [
             f"{title} ({'aaj deadline' if days == 0 else f'{days} din baaki'})"
@@ -204,6 +216,19 @@ async def _calendar_events(
     return [(e.start.astimezone(zone), e.title or "Event") for e in events], CALENDAR_OK
 
 
+def _add_habit(plan: DayPlan, habit: Task, now_local: datetime) -> None:
+    """A habit not yet done today goes ahead or, once its time has passed, to the ones
+    to ask about."""
+    try:
+        hour, minute = (int(x) for x in (habit.remind_time or "").split(":"))
+        at = datetime.combine(now_local.date(), time(hour, minute), now_local.tzinfo)
+    except ValueError:
+        plan.habits.append(habit.title)
+        return
+    named = f"{habit.title} ({_clock(at)})"
+    (plan.habits_passed if at <= now_local else plan.habits).append(named)
+
+
 async def day_plan(user: User, session: AsyncSession, now_local: datetime) -> DayPlan:
     """What is still ahead today, and what is overdue, in the user's own time."""
     day_end = datetime.combine(now_local.date() + timedelta(days=1), time(0), now_local.tzinfo)
@@ -234,7 +259,7 @@ async def day_plan(user: User, session: AsyncSession, now_local: datetime) -> Da
     for task in open_tasks:
         if task.kind == TaskKind.HABIT:
             if not states[task.id].done_today:
-                plan.habits.append(task.title)
+                _add_habit(plan, task, now_local)
             continue
         if task.due_date is None:
             continue
