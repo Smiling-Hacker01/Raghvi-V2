@@ -6,11 +6,15 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/scripts/accept-android-licenses.sh"
   pull_request:
     branches: ["main"]
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/scripts/accept-android-licenses.sh"
+  # Lets a build be sent to testers by hand from the Actions tab.
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -29,30 +33,109 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # The runner ships a working Android SDK; we use it directly instead of
-      # android-actions/setup-android, which stalls reconciling cmdline-tools
-      # versions. compileSdk 37 is a preview, so its license must also be
-      # pre-accepted. Writing the published license hashes accepts every license
-      # non-interactively, so sdkmanager never prompts and AGP can auto-download
-      # the preview platform and build-tools.
       - name: Pre-accept Android SDK licenses
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not found on runner}}"
-          mkdir -p "$SDK_DIR/licenses"
-          printf '\n%s\n%s\n%s\n' \
-            "8933bad161af4178b1185d1a37fbf41ea5269c55" \
-            "d56f5187479451eabf01fb78af6dfcb131a6481e" \
-            "24333f8a63b6825ea9c5514f83c2829b004d1fee" \
-            > "$SDK_DIR/licenses/android-sdk-license"
-          printf '\n%s\n' "84831b9409646a918e30573bab4c9c91346d8abd" \
-            > "$SDK_DIR/licenses/android-sdk-preview-license"
-          printf '\n%s\n' "859f317696f67ef3d7f30a50a5560e7834b43903" \
-            > "$SDK_DIR/licenses/android-sdk-arm-dbt-license"
+        run: bash ../.github/scripts/accept-android-licenses.sh
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
       - name: Build debug + run unit tests
         run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+
+  # Every Android change merged to main (or a manual run on main) is signed with
+  # the release key and sent to testers through Firebase App Distribution.
+  distribute:
+    name: Send to testers (Firebase App Distribution)
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: firebase-app-distribution
+      cancel-in-progress: false
+
+    steps:
+      - name: Check distribution secrets
+        id: ready
+        env:
+          RAGHVI_KEYSTORE_BASE64: ${{ secrets.RAGHVI_KEYSTORE_BASE64 }}
+          RAGHVI_KEYSTORE_PASSWORD: ${{ secrets.RAGHVI_KEYSTORE_PASSWORD }}
+          RAGHVI_KEY_ALIAS: ${{ secrets.RAGHVI_KEY_ALIAS }}
+          RAGHVI_KEY_PASSWORD: ${{ secrets.RAGHVI_KEY_PASSWORD }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=""
+          for name in RAGHVI_KEYSTORE_BASE64 RAGHVI_KEYSTORE_PASSWORD RAGHVI_KEY_ALIAS \
+                      RAGHVI_KEY_PASSWORD FIREBASE_SERVICE_ACCOUNT_JSON; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Not sent to testers::Missing repository secrets:$missing"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          # The full history gives the commit count used as versionCode.
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        if: steps.ready.outputs.ok == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Pre-accept Android SDK licenses
+        if: steps.ready.outputs.ok == 'true'
+        run: bash .github/scripts/accept-android-licenses.sh
+
+      - name: Build signed release APK
+        if: steps.ready.outputs.ok == 'true'
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RAGHVI_KEYSTORE_BASE64 }}
+          RAGHVI_KEYSTORE_PASSWORD: ${{ secrets.RAGHVI_KEYSTORE_PASSWORD }}
+          RAGHVI_KEY_ALIAS: ${{ secrets.RAGHVI_KEY_ALIAS }}
+          RAGHVI_KEY_PASSWORD: ${{ secrets.RAGHVI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export RAGHVI_KEYSTORE_FILE="$RUNNER_TEMP/raghvi-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RAGHVI_KEYSTORE_FILE"
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Set up Node.js
+        if: steps.ready.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Upload to Firebase App Distribution
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          TESTER_GROUPS: ${{ vars.FIREBASE_TESTER_GROUPS || 'testers' }}
+        run: |
+          set -euo pipefail
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-service-account.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          APP_ID=$(jq -r '.client[]
+            | select(.client_info.android_client_info.package_name == "com.raghvi.assistant")
+            | .client_info.mobilesdk_app_id' android/app/google-services.json)
+          if [ -z "$APP_ID" ] || [ "$APP_ID" = "null" ]; then
+            echo "::error::No Firebase Android app for com.raghvi.assistant in google-services.json"
+            exit 1
+          fi
+          git log -1 --pretty='%s%n%n%b' > "$RUNNER_TEMP/release-notes.txt"
+          npx --yes firebase-tools@16.0.1 appdistribution:distribute \
+            android/app/build/outputs/apk/release/app-release.apk \
+            --app "$APP_ID" \
+            --groups "$TESTER_GROUPS" \
+            --release-notes-file "$RUNNER_TEMP/release-notes.txt"
+
+      - name: Remove signing key and credentials from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/raghvi-release.jks" "$RUNNER_TEMP/firebase-service-account.json"
