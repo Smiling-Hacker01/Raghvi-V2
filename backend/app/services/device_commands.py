@@ -292,7 +292,7 @@ class _ClockTime:
     ambiguous: bool = False
 
 
-_PERIOD_AM = r"(?:a\.?m\.?|morning|subah|subha|savere|sawere|सुबह|in\s+the\s+morning)"
+_PERIOD_AM = r"(?:a\.?m\.?|morning|subah|subha|subh|subeh|savere|sawere|सुबह|in\s+the\s+morning)"
 _PERIOD_NOON = r"(?:dopahar|dopehar|afternoon|दोपहर)"
 _PERIOD_PM = r"(?:p\.?m\.?|evening|shaam|sham|शाम|in\s+the\s+evening|tonight|aaj\s+raat)"
 _PERIOD_NIGHT = r"(?:night|raat|रात|at\s+night)"

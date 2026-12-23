@@ -122,8 +122,12 @@ def resolve_meeting_time(time_text: str | None) -> time:
             raise MeetingTimeError(f"Invalid meeting time '{time_text}'")
         if hour == 12 or hour <= 7:
             hour = 12 if hour == 12 else hour + 12
-    elif 13 <= hour <= 23 or (hour == 0 and match.group("minute")):
-        pass  # Unambiguous 24-hour time such as "16:00".
+    elif (
+        13 <= hour <= 23
+        or (hour == 0 and match.group("minute"))
+        or (match.group("minute") and match.group("hour").startswith("0"))
+    ):
+        pass  # Unambiguous 24-hour time such as "16:00" or "08:30".
     else:
         raise MeetingTimeError(f"Is '{time_text}' in the morning or the evening?")
 

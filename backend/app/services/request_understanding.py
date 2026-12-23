@@ -17,6 +17,7 @@ None and the caller falls back to the built-in pattern parsers.
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -105,7 +106,12 @@ class UnderstoodRequest(BaseModel):
     app_name: str | None = None
     # Something Raghvi can't do (yet): a few words saying what it was.
     unsupported_what: str | None = None
+    # The user's own words that show a time is morning or evening ("tadke", "pm").
+    time_clue: str | None = None
 
+
+# How many open task titles the model sees, to read "gym gaya tha" as ticking one off.
+OPEN_TASKS_SHOWN = 25
 
 _INSTRUCTIONS = """\
 You read one chat message sent to Raghvi, a personal assistant app, and fill in a form
@@ -159,12 +165,16 @@ ACTIONS (pick exactly one):
   high/urgent only if they say it is important/urgent/zaroori. An alarm is only when they
   say alarm or waking up.
 - complete_task: they say a task on their list is done, or ask to tick/mark it ("rent
-  wala task ho gaya", "mark gym as done", "aaj ka gym ho gaya"). task = the words
-  identifying it.
+  wala task ho gaya", "mark gym as done", "aaj ka gym ho gaya"). This includes telling
+  Raghvi they did one of the OPEN TASKS AND HABITS below ("aaj gym gaya tha", "padh
+  liya", "5 baje nahi uth paya par gym gaya" -> the gym one). task = the words
+  identifying it. Something they did that is not on that list is none.
 - reschedule_task: move a task to another day or give a goal more time ("rent wala kal
   pe shift kar do", "haan kal subah rakh do" after Raghvi asked about a task, "Python ki
-  deadline 15 Jan kar do"). task = which one (from the conversation if they say "woh" /
-  "it" or answer Raghvi's question); date and/or time = the new one.
+  deadline 15 Jan kar do"), or set a daily habit's reminder time ("gym ka time 7 baje kar
+  do", or a time given when Raghvi asked when to remind them). task = which one (from the
+  conversation if they say "woh" / "it" or answer Raghvi's question); date and/or time =
+  the new one.
 - drop_task: they no longer want a task or habit ("gym wala chhod do", "rent task hata
   do", "stop tracking padhai"). task = which one.
 - view_tasks: they ask what is on their task/to-do list or what they have to do
@@ -197,18 +207,56 @@ RULES:
 - date: YYYY-MM-DD, only if they said a day: from the table above for the next two weeks;
   for a later day they name ("15 January", "end of the month") work out the exact date.
   "kal subah", "kal shaam" have the day kal (tomorrow). Never guess a day.
-- time: "6:30 am" / "6 pm" style when morning/evening is clear (subah, shaam, raat,
-  dopahar, am, pm, or a 24-hour time); "6 baje" / "6:30 baje" when it is not. Never guess
-  morning or evening. Empty if no time was said.
+- time: a clock time they said, as 24-hour HH:MM ("05:00", "18:30") when morning or
+  evening is clear from what they MEAN: any word for morning, afternoon, evening or
+  night in any language or spelling, am/pm, a 24-hour time, or what they will be doing
+  (waking up is morning, dinner is evening, going to sleep is night). If the hour is
+  said but nothing in the message tells morning from evening, write "H baje" ("6 baje",
+  "6:30 baje"): Raghvi will ask. Never guess, and never assume the hour is the morning
+  or evening one because it is more common. "roz tadke 5 baje uthna" -> "05:00";
+  "dinner ke baad 9 baje walk" -> "21:00"; "kal 8 baje bill bharna" -> "8 baje".
+  Empty if no time was said. The same goes for new_time.
+- time_clue: with a time (or new_time) in HH:MM, the word(s) in the user's messages that
+  show morning or evening, copied exactly as they wrote them ("tadke", "dinner ke baad",
+  "pm", "সকালে", "17:00"). Something that can happen at either time (gym, a call, a bill,
+  a meeting, a doctor) is no clue. If there is no clue, time_clue is empty and the time
+  is written "H baje".
 - Never invent names, addresses, message words, titles or times. Leave unknown details
   empty: Raghvi will ask for them.
 - Words may be in Hindi (Devanagari), Hinglish or English. Write people's names in
   English letters, as a phone would save them (राहुल -> Rahul).
 
-{recent}
+{recent}{tasks}
 CONVERSATION (oldest first; the last line is the message to read):
 {conversation}
 """
+
+
+_TWENTY_FOUR_HOUR = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def checked_time(value: str | None, clue: str | None, said: str) -> str | None:
+    """Gemini's 24-hour time, kept only when it is backed by what the user said: the words
+    it gives as the clue for morning or evening are really in their message, or they
+    typed that 24-hour time themselves. Otherwise the bare hour ("8 baje"), so Raghvi asks
+    instead of setting something 12 hours off. Other forms pass through unchanged."""
+    if not value:
+        return value
+    exact = _TWENTY_FOUR_HOUR.fullmatch(value.strip())
+    if not exact:
+        return value
+    hour, minute = int(exact.group(1)), int(exact.group(2))
+    if clue and _LETTER.search(clue) and _plain(clue) in _plain(said):
+        return value
+    if (hour >= 13 or hour == 0) and re.search(rf"(?<!\d){hour}[:.]{minute:02d}(?!\d)", said):
+        return value
+    shown = hour % 12 or 12
+    return f"{shown}:{minute:02d} baje" if minute else f"{shown} baje"
 
 
 def _calendar_table(now: datetime) -> str:
@@ -225,6 +273,7 @@ def build_prompt(
     now: datetime,
     timezone: str,
     recent_meetings: list[str] | None = None,
+    open_tasks: list[str] | None = None,
 ) -> str:
     """The instructions plus the conversation, for one understanding call."""
     lines = []
@@ -238,6 +287,13 @@ def build_prompt(
             f"  - {m}" for m in recent_meetings
         )
         recent += "\n"
+    tasks = ""
+    if open_tasks:
+        tasks = (
+            "OPEN TASKS AND HABITS (not done yet today):\n"
+            + "\n".join(f"  - {t}" for t in open_tasks[:OPEN_TASKS_SHOWN])
+            + "\n"
+        )
     return _INSTRUCTIONS.format(
         today=now.date().isoformat(),
         weekday=now.strftime("%A"),
@@ -245,6 +301,7 @@ def build_prompt(
         clock=now.strftime("%I:%M %p").lstrip("0"),
         calendar=_calendar_table(now),
         recent=recent,
+        tasks=tasks,
         conversation="\n".join(lines),
     )
 
@@ -272,6 +329,7 @@ async def understand_request(
     now: datetime,
     timezone: str,
     recent_meetings: list[str] | None = None,
+    open_tasks: list[str] | None = None,
 ) -> UnderstoodRequest | None:
     """What the last message in ``conversation`` asks Raghvi to do.
 
@@ -285,7 +343,7 @@ async def understand_request(
         return None
     if not conversation:
         return None
-    prompt = build_prompt(conversation, now, timezone, recent_meetings)
+    prompt = build_prompt(conversation, now, timezone, recent_meetings, open_tasks)
     try:
         text = await asyncio.wait_for(
             _ask_with_retry(prompt, settings.request_understanding_model or settings.gemini_model),

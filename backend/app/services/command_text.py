@@ -253,7 +253,7 @@ def transliterate_name(word: str) -> str:
 
 # Something a reply to "what time?" / "which day?" / "what's their email?" would contain.
 _DETAIL_CUE = re.compile(
-    r"\d|@|\b(?:am|pm|a\.m\.|p\.m\.|subah|subha|shaam|sham|raat|dopahar|morning|evening|"
+    r"\d|@|\b(?:am|pm|a\.m\.|p\.m\.|subah|subha|subh|shaam|sham|raat|dopahar|morning|evening|"
     r"night|afternoon|noon|today|tomorrow|tonight|aaj|kal|parso|monday|tuesday|wednesday|"
     r"thursday|friday|saturday|sunday|baje|hours?|minutes?|mins?|ghante|ghanta|minat|"
     r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",

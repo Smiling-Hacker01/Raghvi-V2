@@ -365,7 +365,7 @@ async def test_gemini_sees_the_conversation_and_its_form_is_used(test_session, u
     await _say(test_session, user, "assistant", "Kab rakhun?", timedelta(minutes=1))
     seen = {}
 
-    async def fake(conversation, now, timezone, recent):
+    async def fake(conversation, now, timezone, recent, open_tasks=None):
         seen["conversation"] = conversation
         return form(action="schedule_meeting", date="2026-12-21", time="4 baje", people=["Rahul"])
 
