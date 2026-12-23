@@ -289,8 +289,17 @@ _DAYS = {
 def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
     """Turn Gemini's form into the command the existing code carries out."""
     from app.services.memory.commands import MemoryCommand
+    from app.services.request_understanding import checked_time
 
     action = u.action
+    # A morning or evening Gemini can't show in their words becomes a question.
+    said = "\n".join(user_words[-2:])
+    u = u.model_copy(
+        update={
+            "time": checked_time(u.time, u.time_clue, said),
+            "new_time": checked_time(u.new_time, u.time_clue, said),
+        }
+    )
     if action in ("set_alarm", "set_timer", "show_alarms", "cancel_alarm", "stop_timer"):
         return TurnRequest("device", device_command(u))
     if action in ("check_email", "reply_email"):
@@ -336,7 +345,7 @@ def from_understanding(u: Any, user_words: list[str]) -> TurnRequest:
     if action in ("add_task", "complete_task", "reschedule_task", "drop_task", "view_tasks"):
         from app.services.task_commands import from_form
 
-        # The latest message first: "subah" there is what the time was answering.
+        # The latest message first: it may hold a time the form left out.
         said = "\n".join(reversed(user_words[-2:]))
         return TurnRequest("task", from_form(u, said))
     return TurnRequest()

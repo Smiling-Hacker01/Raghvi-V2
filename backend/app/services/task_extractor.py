@@ -35,7 +35,7 @@ class ExtractionContext:
     timezone: str = "UTC"
     conversation: list[dict[str, str]] = field(default_factory=list)
     pending: list[Task] = field(default_factory=list)
-    said: str = ""  # the latest message, for telling "subah 5 baje" from "shaam 5 baje"
+    said: str = ""  # the latest message: a time's clue must be in it
 
 
 @dataclass
@@ -127,6 +127,7 @@ Examples:
 - "Shaam ko doodh bhi lana hai" -> task "Doodh lana", time = "evening" is not a clock
   time, so time = null, date = today
 - "Roz subah padhai karni hai" -> habit "Padhai karna"
+- "Roz subh 5 baje uth kar padhna hai" -> habit "Uth kar padhna", time = "05:00"
 - "Is mahine Python seekhna hai" -> goal "Python seekhna", date = the month's last day
 
 KIND of each task:
@@ -159,13 +160,22 @@ Return ONLY JSON:
       "kind": "task|habit|goal",
       "priority": "low|medium|high|urgent",
       "date": "YYYY-MM-DD or null (only if they said a day)",
-      "time": "like 5 pm / 17:00 / 5 baje, or null (only if they said a clock time)"
+      "time": "24-hour HH:MM, or 'H baje' when unclear, or null (see TIME)",
+      "time_clue": "the user's words showing morning/evening, or null (see TIME)"
     }}
   ],
   "completed": ["exact pending title"]{facts_json}
 }}
 Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kabhi bhi"/
-"when I have time", otherwise medium.{facts_rules}"""
+"when I have time", otherwise medium.
+TIME: only if they said a clock time. Write it as 24-hour HH:MM ("05:00", "17:30") when
+morning or evening is clear from what they MEAN: any word for morning, afternoon,
+evening or night in any language or spelling, or what they will be doing (waking up is
+morning, dinner is evening, going to sleep is night). If nothing in the message tells
+morning from evening ("kal 8 baje bill bharna"), write "H baje" ("8 baje"). Never guess,
+and never assume the more common one. time_clue: the word(s) in the message that show
+morning or evening, copied exactly ("tadke", "dinner ke baad", "pm"); something that can
+happen at either time (gym, a call, a bill) is no clue.{facts_rules}"""
 
     @staticmethod
     def is_question(message: str) -> bool:
@@ -319,6 +329,7 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
 
         from app.models.task import TaskKind
         from app.services.reminder_service import ReminderService
+        from app.services.request_understanding import checked_time
         from app.services.task_commands import (
             MORNING,
             Due,
@@ -332,6 +343,13 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
         from app.services.task_service import TaskService
 
         created_tasks = []
+        said = context.said if context is not None else ""
+        for task_data in extracted_tasks:
+            # A morning or evening the model can't show in their words is left unclear.
+            if said and task_data.get("time"):
+                task_data["time"] = checked_time(
+                    str(task_data["time"]), task_data.get("time_clue"), said
+                )
         if context is not None:
             pending = {TaskExtractor._title_key(t.title) for t in context.pending}
         else:
@@ -350,20 +368,18 @@ Priority: urgent for urgent/ASAP/zaroori today, high for important, low for "kab
                 due = None
                 legacy_due = None
                 remind_time = None
-                said = context.said if context is not None else ""
                 if kind == TaskKind.HABIT:
                     if task_data.get("time"):
                         try:
-                            clock = task_clock(str(task_data["time"]), said)
+                            clock = task_clock(str(task_data["time"]))
                             remind_time = f"{clock.hour:02d}:{clock.minute:02d}"
                         except TaskTimeError:
-                            # Nobody can be asked here: no reminder beats one 12 hours off.
+                            # Nobody can be asked now: it is saved without a time and the
+                            # next check-in asks for one (task_lifecycle.follow_up_context).
                             logger.info("Extracted habit has an unclear time; saved without one")
                 elif context is not None and (task_data.get("date") or task_data.get("time")):
                     try:
-                        due = resolve_due(
-                            task_data.get("date"), task_data.get("time"), context.now, said
-                        )
+                        due = resolve_due(task_data.get("date"), task_data.get("time"), context.now)
                     except TaskTimeError:
                         logger.info("Extracted task has an unusable time; saved without one")
                 elif task_data.get("due_date"):

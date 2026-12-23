@@ -17,6 +17,7 @@ None and the caller falls back to the built-in pattern parsers.
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -105,6 +106,8 @@ class UnderstoodRequest(BaseModel):
     app_name: str | None = None
     # Something Raghvi can't do (yet): a few words saying what it was.
     unsupported_what: str | None = None
+    # The user's own words that show a time is morning or evening ("tadke", "pm").
+    time_clue: str | None = None
 
 
 # How many open task titles the model sees, to read "gym gaya tha" as ticking one off.
@@ -204,9 +207,20 @@ RULES:
 - date: YYYY-MM-DD, only if they said a day: from the table above for the next two weeks;
   for a later day they name ("15 January", "end of the month") work out the exact date.
   "kal subah", "kal shaam" have the day kal (tomorrow). Never guess a day.
-- time: "6:30 am" / "6 pm" style when morning/evening is clear (subah / subh / savere,
-  shaam, raat, dopahar, am, pm, waking up is morning, or a 24-hour time); "6 baje" /
-  "6:30 baje" when it is not. Never guess morning or evening. Empty if no time was said.
+- time: a clock time they said, as 24-hour HH:MM ("05:00", "18:30") when morning or
+  evening is clear from what they MEAN: any word for morning, afternoon, evening or
+  night in any language or spelling, am/pm, a 24-hour time, or what they will be doing
+  (waking up is morning, dinner is evening, going to sleep is night). If the hour is
+  said but nothing in the message tells morning from evening, write "H baje" ("6 baje",
+  "6:30 baje"): Raghvi will ask. Never guess, and never assume the hour is the morning
+  or evening one because it is more common. "roz tadke 5 baje uthna" -> "05:00";
+  "dinner ke baad 9 baje walk" -> "21:00"; "kal 8 baje bill bharna" -> "8 baje".
+  Empty if no time was said. The same goes for new_time.
+- time_clue: with a time (or new_time) in HH:MM, the word(s) in the user's messages that
+  show morning or evening, copied exactly as they wrote them ("tadke", "dinner ke baad",
+  "pm", "সকালে", "17:00"). Something that can happen at either time (gym, a call, a bill,
+  a meeting, a doctor) is no clue. If there is no clue, time_clue is empty and the time
+  is written "H baje".
 - Never invent names, addresses, message words, titles or times. Leave unknown details
   empty: Raghvi will ask for them.
 - Words may be in Hindi (Devanagari), Hinglish or English. Write people's names in
@@ -216,6 +230,33 @@ RULES:
 CONVERSATION (oldest first; the last line is the message to read):
 {conversation}
 """
+
+
+_TWENTY_FOUR_HOUR = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def checked_time(value: str | None, clue: str | None, said: str) -> str | None:
+    """Gemini's 24-hour time, kept only when it is backed by what the user said: the words
+    it gives as the clue for morning or evening are really in their message, or they
+    typed that 24-hour time themselves. Otherwise the bare hour ("8 baje"), so Raghvi asks
+    instead of setting something 12 hours off. Other forms pass through unchanged."""
+    if not value:
+        return value
+    exact = _TWENTY_FOUR_HOUR.fullmatch(value.strip())
+    if not exact:
+        return value
+    hour, minute = int(exact.group(1)), int(exact.group(2))
+    if clue and _LETTER.search(clue) and _plain(clue) in _plain(said):
+        return value
+    if (hour >= 13 or hour == 0) and re.search(rf"(?<!\d){hour}[:.]{minute:02d}(?!\d)", said):
+        return value
+    shown = hour % 12 or 12
+    return f"{shown}:{minute:02d} baje" if minute else f"{shown} baje"
 
 
 def _calendar_table(now: datetime) -> str:

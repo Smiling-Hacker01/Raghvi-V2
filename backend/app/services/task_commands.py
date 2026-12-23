@@ -28,7 +28,12 @@ MORNING = time(9, 0)
 LIST_LIMIT = 8
 PRIORITIES = ("low", "medium", "high", "urgent")
 
-# Words that put "5 baje" in the morning or the evening, the ways people spell them.
+# How a time is read. Gemini reads morning or evening from what the user MEANT (any word,
+# spelling or language, or what they will be doing) and writes a 24-hour "HH:MM", taken
+# as is. An hour without morning or evening ("8 baje") is never guessed: Raghvi asks.
+# The word lists below serve only the fallback parsers, when Gemini can't be asked; a word
+# they don't know leads to that same question, never to a wrong time.
+_TWENTY_FOUR_HOUR = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 _AM_WORDS = re.compile(
     r"\b(?:subah|subha|subh|subhe|subeh|sube|suba|savere|sawere|savera|sawera|morning)\b"
     r"|सुबह|सवेरे",
@@ -126,26 +131,26 @@ def _period(text: str, hour: int) -> str | None:
 
 
 def task_clock(time_text: str, said: str = "") -> time:
-    """The clock time of a task or habit. "subah 5 baje" is 5 AM and "5 baje uthna" too;
-    1-3 baje is afternoon and 12 baje noon. Anything else said without morning or evening
-    raises TaskTimeError with the question to ask, so a reminder never lands 12 hours off.
-    """
+    """The clock time of a task or habit: a 24-hour "HH:MM" or "5 pm" as written. An hour
+    with no morning or evening raises TaskTimeError with the question to ask, so a
+    reminder never lands 12 hours off. ``said`` (the user's words) is given only on the
+    fallback path, where the parsers' word lists may still tell which."""
     from app.services.meeting_time import MeetingTimeError, resolve_meeting_time
 
-    text = " ".join(_PERIOD_WORDS.sub(" ", time_text or "").split()).lower()
+    text = " ".join((time_text or "").split()).lower()
+    exact = _TWENTY_FOUR_HOUR.fullmatch(text)
+    if exact:
+        return time(int(exact.group(1)), int(exact.group(2)))
     bare = _BARE_CLOCK.fullmatch(text)
     if bare and 1 <= int(bare.group(1)) <= 12:
         hour, minute = int(bare.group(1)), int(bare.group(2) or 0)
         if minute > 59:
             raise TaskTimeError("Ask the user what time they meant; that time could not be read.")
-        period = _period(time_text or "", hour) or _period(said or "", hour)
+        period = _period(said, hour) if said else None
         if period is None:
-            if hour == 12 or hour <= 3:
-                period = "pm"
-            else:
-                raise TaskTimeError(
-                    f"Ask whether {hour} baje is in the morning or evening (subah ya shaam)."
-                )
+            raise TaskTimeError(
+                f"Ask whether {hour} baje is in the morning or evening (subah ya shaam)."
+            )
         if period == "night":
             period = "am" if hour == 12 or hour <= 4 else "pm"
         return time(hour % 12 + (12 if period == "pm" else 0), minute)
@@ -400,7 +405,8 @@ def _without_clock(title: str) -> str:
 
 def from_form(u: Any, said: str = "") -> TaskCommand:
     """Gemini's task form (add / complete / reschedule / drop / view) as a TaskCommand.
-    ``said`` is the user's own words, for telling morning from evening."""
+    Gemini's time is taken as it wrote it; ``said`` (the user's latest words, then the
+    ones before) is used only when it left out a time the latest message gives."""
     title = " ".join((u.task or "").split()).strip(" \"'“”") or None
     if u.action == "view_tasks":
         return TaskCommand(kind="view", view_date=u.date)
@@ -413,6 +419,7 @@ def from_form(u: Any, said: str = "") -> TaskCommand:
             from app.services.meeting_time import find_time_phrase
 
             when = find_time_phrase(said.split("\n", 1)[0])
+        said = said if when and when != u.time else ""
         if not title:
             return TaskCommand(kind="needs_detail", question="Ask which task they mean.")
         if kind == "reschedule" and not (u.date or when):
@@ -433,7 +440,6 @@ def from_form(u: Any, said: str = "") -> TaskCommand:
         time=u.time,
         priority=priority,
         task_kind=task_kind,
-        said=said,
     )
 
 
@@ -668,6 +674,9 @@ async def _add_habit(
         when = f" A reminder will come every day at {_clock_label(remind)}."
         ask = ""
     else:
+        # Asked here, so the check-in doesn't ask again.
+        task.followed_up_at = datetime.now(UTC).replace(tzinfo=None)
+        await session.commit()
         when = ""
         ask = (
             " They gave no time: in the same reply, ask at what time each day they'd like "

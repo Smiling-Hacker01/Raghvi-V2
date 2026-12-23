@@ -36,46 +36,61 @@ async def in_india(test_session, user):
 
 
 @pytest.mark.parametrize(
-    ("time_text", "said", "expected"),
+    ("time_text", "expected"),
     [
-        ("5 baje", "roz subh 5 baje uth kar padhna hai", time(5)),
-        ("5 baje", "kal subah 5 baje", time(5)),
-        ("5 baje", "subha 5 baje", time(5)),
-        ("5 baje", "savere 5 baje", time(5)),
-        ("5 baje", "सुबह 5 बजे", time(5)),
-        ("5 baje subah", "", time(5)),
-        ("5 baje", "shaam 5 baje gym", time(17)),
-        ("9 baje", "raat 9 baje padhna", time(21)),
-        ("5 baje", "5 baje uthna hai roz", time(5)),
-        ("11 baje", "11 baje so jana hai", time(23)),
-        ("6 baje", "subah gym, shaam 6 baje padhai", time(18)),
-        ("2 baje", "2 baje dawai leni hai", time(14)),
-        ("12 baje", "12 baje lunch", time(12)),
-        ("12 baje", "raat 12 baje", time(0)),
-        ("2 baje", "raat 2 baje tak padhna", time(2)),
-        ("6:30 baje", "subah 6:30 baje", time(6, 30)),
-        ("6 am", "", time(6)),
-        ("6 pm", "", time(18)),
-        ("17:00", "", time(17)),
+        ("05:00", time(5)),
+        ("17:30", time(17, 30)),
+        ("00:00", time(0)),
+        ("23:59", time(23, 59)),
+        ("6 am", time(6)),
+        ("6 pm", time(18)),
+        ("6:30 PM", time(18, 30)),
     ],
 )
-def test_the_time_is_read_as_meant(time_text, said, expected):
+def test_gemini_times_are_taken_as_written(time_text, expected):
+    # Gemini decides morning or evening from meaning and writes 24-hour HH:MM.
+    assert task_clock(time_text) == expected
+
+
+@pytest.mark.parametrize(
+    "time_text", ["5 baje", "8 baje", "11 baje", "2 baje", "12 baje", "5", "5:00", "5 baje subah"]
+)
+def test_an_hour_without_morning_or_evening_is_asked_never_guessed(time_text):
+    with pytest.raises(TaskTimeError) as e:
+        task_clock(time_text)
+    assert "morning or evening" in e.value.question or "what time" in e.value.question
+
+
+@pytest.mark.parametrize(
+    ("time_text", "said", "expected"),
+    [
+        ("5 baje", "roz subh 5 baje uth kar padhna", time(5)),
+        ("5 baje", "सुबह 5 बजे", time(5)),
+        ("5 baje", "shaam 5 baje gym", time(17)),
+        ("9 baje", "raat 9 baje padhna", time(21)),
+        ("12 baje", "raat 12 baje", time(0)),
+        ("2 baje", "raat 2 baje tak padhna", time(2)),
+        ("5 baje", "5 baje uthna hai roz", time(5)),
+        ("6 baje", "subah gym, shaam 6 baje padhai", time(18)),
+    ],
+)
+def test_the_fallback_reads_the_words_it_knows(time_text, said, expected):
+    # Used only when Gemini can't be asked.
     assert task_clock(time_text, said) == expected
 
 
-@pytest.mark.parametrize("time_text", ["5 baje", "8 baje", "11 baje", "5"])
-def test_an_unclear_hour_is_asked_about_not_guessed(time_text):
-    with pytest.raises(TaskTimeError) as e:
-        task_clock(time_text, f"{time_text} bill bharna hai")
-    assert "morning or evening" in e.value.question
+@pytest.mark.parametrize("said", ["5 baje bill bharna", "tadke 5 baje", "fajr ke baad 5 baje"])
+def test_the_fallback_asks_when_it_does_not_know_the_word(said):
+    with pytest.raises(TaskTimeError):
+        task_clock("5 baje", said)
 
 
-def test_resolve_due_uses_their_words():
+def test_resolve_due_takes_a_24_hour_time_and_asks_on_a_bare_hour():
     now = datetime(2026, 12, 23, 16, 0, tzinfo=IST)
-    due = resolve_due("kal", "5 baje", now, "kal subh 5 baje uthna")
+    due = resolve_due("kal", "05:00", now)
     assert due is not None and due.at == datetime(2026, 12, 24, 5, 0, tzinfo=IST)
     with pytest.raises(TaskTimeError):
-        resolve_due("kal", "5 baje", now, "kal 5 baje bill bharna")
+        resolve_due("kal", "5 baje", now)
 
 
 def test_the_fallback_parser_reads_subh_as_morning():
@@ -85,15 +100,24 @@ def test_the_fallback_parser_reads_subh_as_morning():
     assert "subh" not in (command.title or "").lower()
 
 
-def test_gemini_form_keeps_their_words_and_drops_the_time_from_the_title():
+def test_gemini_form_time_is_used_and_kept_out_of_the_title():
     form = parse_reply(
         '{"action": "add_task", "task": "Subh 5 baje uth kar padhna", "task_kind": "habit",'
-        ' "time": "5 baje"}'
+        ' "time": "05:00", "time_clue": "subh"}'
     )
-    request = from_understanding(form, ["roz subh 5 baje uth kar padhna hai"])
-    command = request.payload
+    command = from_understanding(form, ["roz subh 5 baje uth kar padhna hai"]).payload
     assert command.title == "Uth kar padhna"
     assert task_clock(command.time, command.said) == time(5)
+
+
+def test_a_bare_hour_from_gemini_is_asked_even_if_the_words_look_clear():
+    # Gemini is the one that reads meaning; the code never second-guesses it with a list.
+    form = parse_reply(
+        '{"action": "add_task", "task": "padhna", "task_kind": "habit", "time": "5 baje"}'
+    )
+    command = from_understanding(form, ["roz subh 5 baje padhna hai"]).payload
+    with pytest.raises(TaskTimeError):
+        task_clock(command.time, command.said)
 
 
 # --- adding, asking and changing -------------------------------------------------------------
@@ -104,9 +128,8 @@ async def test_a_morning_habit_said_as_subh_rings_in_the_morning(test_session, i
         TaskCommand(
             kind="add",
             title="Uth kar padhna",
-            time="5 baje",
+            time="05:00",
             task_kind=TaskKind.HABIT,
-            said="roz subh 5 baje uth kar padhna hai",
         ),
         str(in_india.id),
         test_session,
@@ -168,7 +191,7 @@ async def test_a_habit_time_can_be_set_and_the_old_reminder_goes(test_session, i
     test_session.add(old)
     await test_session.commit()
     context = await carry_out_task(
-        TaskCommand(kind="reschedule", title="gym", time="7 baje", said="gym ka time subah 7 baje"),
+        TaskCommand(kind="reschedule", title="gym", time="07:00"),
         user_id,
         test_session,
         "Asia/Kolkata",
@@ -245,3 +268,112 @@ def test_a_time_answer_without_its_time_in_the_form_still_moves_the_habit():
         "7 baje",
     )
     assert task_clock(command.time, command.said) == time(19)
+
+
+# --- a habit noticed with an unclear time is asked about later -------------------------------
+
+
+async def test_a_noticed_habit_with_an_unclear_time_is_asked_about_once(test_session, in_india):
+    from app.services.task_extractor import ExtractionContext, TaskExtractor
+    from app.services.task_lifecycle import follow_up_context
+
+    user_id = str(in_india.id)
+    [habit] = await TaskExtractor.create_tasks_from_extraction(
+        user_id,
+        [{"title": "Padhna", "kind": "habit", "time": "8 baje"}],
+        test_session,
+        context=ExtractionContext(now=datetime.now(IST), timezone="Asia/Kolkata"),
+    )
+    assert habit.remind_time is None  # no reminder beats one 12 hours off
+    first = await follow_up_context(user_id, test_session, "Asia/Kolkata")
+    assert first is not None and '"Padhna" was just added without a reminder time' in first
+    again = await follow_up_context(user_id, test_session, "Asia/Kolkata")
+    assert again is None or "Padhna" not in again
+
+
+async def test_a_habit_asked_about_in_the_reply_is_not_asked_again(test_session, in_india):
+    from app.services.task_lifecycle import follow_up_context
+
+    user_id = str(in_india.id)
+    await carry_out_task(
+        TaskCommand(kind="add", title="Padhna", task_kind=TaskKind.HABIT),
+        user_id,
+        test_session,
+        "Asia/Kolkata",
+    )
+    context = await follow_up_context(user_id, test_session, "Asia/Kolkata")
+    assert context is None or "Padhna" not in context
+
+
+# --- Gemini must show where morning or evening came from --------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "clue", "said", "expected"),
+    [
+        ("05:00", "tadke", "roz tadke 5 baje uthna", "05:00"),
+        ("21:00", "dinner ke baad", "roz Dinner ke  baad 9 baje walk", "21:00"),
+        ("06:00", "সকালে", "রোজ সকালে ৬টায় হাঁটতে যাব", "06:00"),
+        ("17:00", None, "kal 17:00 pe call", "17:00"),
+        ("06:00", None, "roz 6 baje gym jaana hai", "6 baje"),
+        ("06:00", "gym", "roz 6 baje gym jaana hai", "06:00"),
+        ("08:00", "subah", "kal 8 baje bill bharna", "8 baje"),
+        ("14:30", "", "kal 2:30 baje dawai", "2:30 baje"),
+        ("00:00", None, "raat ko yaad dilana", "12 baje"),
+        ("6 pm", None, "6 pm", "6 pm"),
+        (None, None, "kuch bhi", None),
+    ],
+)
+def test_a_time_is_kept_only_with_a_clue_from_their_words(value, clue, said, expected):
+    from app.services.request_understanding import checked_time
+
+    assert checked_time(value, clue, said) == expected
+
+
+def test_a_made_up_clue_turns_the_time_into_a_question():
+    form = parse_reply(
+        '{"action": "add_task", "task": "bill bharna", "date": "2026-12-24", "time": "08:00",'
+        ' "time_clue": "subah"}'
+    )
+    command = from_understanding(form, ["kal 8 baje bill bharna yaad dila dena"]).payload
+    assert command.time == "8 baje"
+    with pytest.raises(TaskTimeError):
+        task_clock(command.time, command.said)
+
+
+def test_an_alarm_without_a_clue_asks_morning_or_evening():
+    form = parse_reply('{"action": "set_alarm", "time": "06:00"}')
+    command = from_understanding(form, ["6 baje ka alarm laga do"]).payload
+    assert command.kind == "needs_detail" and "AM or PM" in command.question
+    clear = from_understanding(
+        parse_reply('{"action": "set_alarm", "time": "06:00", "time_clue": "tadke"}'),
+        ["tadke 6 baje ka alarm laga do"],
+    ).payload
+    assert clear.kind == "set_alarm" and clear.parameters == {"hour": 6, "minute": 0}
+
+
+def test_a_meeting_takes_a_zero_padded_24_hour_time():
+    from app.services.meeting_time import resolve_meeting_time
+
+    assert resolve_meeting_time("08:30") == time(8, 30)
+    assert resolve_meeting_time("8:30 am") == time(8, 30)
+
+
+async def test_a_noticed_task_time_without_a_clue_is_not_guessed(test_session, in_india):
+    from app.services.task_extractor import ExtractionContext, TaskExtractor
+
+    created = await TaskExtractor.create_tasks_from_extraction(
+        str(in_india.id),
+        [
+            {"title": "Gym", "kind": "habit", "time": "06:00", "time_clue": None},
+            {"title": "Yoga", "kind": "habit", "time": "05:00", "time_clue": "bhor"},
+        ],
+        test_session,
+        context=ExtractionContext(
+            now=datetime.now(IST),
+            timezone="Asia/Kolkata",
+            said="roz 6 baje gym aur bhor mein 5 baje yoga karna hai",
+        ),
+    )
+    by_title = {t.title: t.remind_time for t in created}
+    assert by_title == {"Gym": None, "Yoga": "05:00"}
